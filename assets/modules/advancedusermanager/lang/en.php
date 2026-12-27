@@ -124,7 +124,7 @@ return array(
     'newsletter' => 'Only users for a newsletter',
     'newsletter_help' => 'Skips blocked users, invalid emails and duplicates. Check separately that they agreed to receive it.',
     'error_columns' => 'Choose at least one column.',
-    'tab_export' => 'Export',
+    'tab_export' => 'Advanced export',
     'role' => 'Role',
     'role_web' => 'Web users',
     'role_all' => 'All, managers included',

@@ -124,7 +124,7 @@ return array(
     'newsletter' => 'Solo usuarios para un boletín',
     'newsletter_help' => 'Omite usuarios bloqueados, correos no válidos y duplicados. Compruebe aparte que han dado su consentimiento.',
     'error_columns' => 'Elija al menos una columna.',
-    'tab_export' => 'Exportación',
+    'tab_export' => 'Exportación avanzada',
     'role' => 'Rol',
     'role_web' => 'Usuarios web',
     'role_all' => 'Todos, gestores incluidos',

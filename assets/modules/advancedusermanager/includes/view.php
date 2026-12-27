@@ -83,7 +83,7 @@ $option = function ($value, $label, $current) {
         <div class="aum-field">
             <label for="aumQ"><?= $L['search'] ?></label>
             <input type="text" name="f[q]" id="aumQ" value="<?= $f['q'] ?>" class="form-control" />
-            <small><?= $L['search_help'] ?><?php if ($x = $aumManager->extendedTables()) { echo ' + ' . aum_h(implode(', ', $x)); } ?></small>
+            <small><?= $L['search_help'] ?><?php if ($x = $aumManager->extendedTables()) { echo ' + ' . aum_h(implode(', ', $x)); } ?><?= $aumManager->hasTvs() ? ' + ' . $L['origin_tv'] : '' ?></small>
         </div>
         <div class="aum-field">
             <?php // empty label: the buttons stay on the line of the fields ?>
@@ -178,7 +178,8 @@ $option = function ($value, $label, $current) {
                 <th></th>
             </tr></thead>
             <tbody>
-            <?php foreach ($aumUsers as $u) { ?>
+            <?php $detailTitles = $aumManager->extraColumns();
+            foreach ($aumUsers as $u) { ?>
             <tr>
                 <td><?php if ($u['locked']) { ?><i class="fa fa-lock aum-off" title="<?= $L['managers_safe'] . (count($u['why']) ? ' (' . aum_h(implode(', ', array_slice($u['why'], 0, 6)) . (count($u['why']) > 6 ? '...' : '')) . ')' : '') ?>"></i><?php } else { ?><input type="checkbox" class="aum-check-user" value="<?= $u['id'] ?>" aria-label="<?= aum_h($u['username']) ?>" /><?php } ?></td>
                 <td><?= $u['id'] ?></td>
@@ -193,7 +194,7 @@ $option = function ($value, $label, $current) {
                 <td><?php if (count($u['details'])) { ?><button type="button" class="btn btn-sm aum-more" title="<?= $L['details'] ?>" aria-label="<?= $L['details'] ?>" aria-expanded="false"><i class="fa fa-angle-down"></i></button><?php } ?></td>
             </tr>
             <?php if (count($u['details'])) { ?>
-            <tr class="aum-details" hidden><td></td><td colspan="10"><?php foreach ($u['details'] as $k => $v) { ?><div><b><?= aum_h($k) ?>:</b> <?= aum_h($v) ?></div><?php } ?></td></tr>
+            <tr class="aum-details" hidden><td></td><td colspan="10"><?php foreach ($u['details'] as $k => $v) { ?><div><b><?= aum_h(isset($detailTitles[$k]) ? $detailTitles[$k] : $k) ?>:</b> <?= aum_h($v) ?></div><?php } ?></td></tr>
             <?php } ?>
             <?php } ?>
             </tbody>
@@ -265,8 +266,8 @@ $option = function ($value, $label, $current) {
                 <?php foreach (array_keys(AdvancedUserExport::columns()) as $k) { ?>
                     <label><input type="checkbox" name="cols[]" value="<?= $k ?>" data-csv="<?= (int)in_array($k, AdvancedUserExport::defaults('comma'), true) ?>" data-pdf="<?= (int)in_array($k, AdvancedUserExport::defaults('pdf'), true) ?>" /> <?= $L[AdvancedUserExport::columns()[$k]] ?></label>
                 <?php }
-                foreach ($aumManager->extraColumns() as $k) { ?>
-                    <label><input type="checkbox" name="cols[]" value="x_<?= aum_h($k) ?>" data-csv="0" data-pdf="0" /> <?= aum_h($k) ?></label>
+                foreach ($aumManager->extraColumns() as $k => $title) { ?>
+                    <label><input type="checkbox" name="cols[]" value="x_<?= aum_h($k) ?>" data-csv="0" data-pdf="0" /> <?= aum_h($title) ?></label>
                 <?php } ?>
                 </div>
             </div>

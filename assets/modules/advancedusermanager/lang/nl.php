@@ -124,7 +124,7 @@ return array(
     'newsletter' => 'Alleen gebruikers voor een nieuwsbrief',
     'newsletter_help' => 'Slaat geblokkeerde gebruikers, ongeldige e-mails en dubbele over. Controleer apart of ze toestemming gaven.',
     'error_columns' => 'Kies minstens één kolom.',
-    'tab_export' => 'Export',
+    'tab_export' => 'Geavanceerde export',
     'role' => 'Rol',
     'role_web' => 'Webgebruikers',
     'role_all' => 'Alle, ook managers',

@@ -112,9 +112,9 @@ class AdvancedUserExport
                 $this->cols[$key] = $lang[$title];
             }
         }
-        foreach ($manager->extraColumns() as $key) {
+        foreach ($manager->extraColumns() as $key => $title) {
             if (in_array('x_' . $key, $chosen, true)) {
-                $this->cols['x_' . $key] = $key;
+                $this->cols['x_' . $key] = $title;
             }
         }
         if (!count($this->cols)) {

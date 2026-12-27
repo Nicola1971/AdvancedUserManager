@@ -2,7 +2,7 @@
 /**
  * AdvancedUserManager 1.0.0 for Evolution CMS 1.4, 3.1 and 3.5 (PHP 7.4 or later)
  *
- * Manages web users in bulk: filters, groups, exports, deletion with backup.
+ * Manages users in bulk: filters, groups, exports, deletion with backup.
  *
  * Included by the module code (install/assets/modules/AdvancedUserManager.tpl)
  * inside evalModule(): the module properties are local variables.

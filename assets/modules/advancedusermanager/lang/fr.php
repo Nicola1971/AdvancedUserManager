@@ -124,7 +124,7 @@ return array(
     'newsletter' => 'Uniquement les utilisateurs pour une newsletter',
     'newsletter_help' => 'Ignore les utilisateurs bloqués, les e-mails non valides et les doublons. Vérifiez à part leur consentement.',
     'error_columns' => 'Choisissez au moins une colonne.',
-    'tab_export' => 'Export',
+    'tab_export' => 'Export avancé',
     'role' => 'Rôle',
     'role_web' => 'Utilisateurs web',
     'role_all' => 'Tous, gestionnaires inclus',

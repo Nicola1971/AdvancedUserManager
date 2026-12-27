@@ -124,7 +124,7 @@ return array(
     'newsletter' => 'Solo utenti adatti a una newsletter',
     'newsletter_help' => 'Esclude utenti bloccati, email non valide e doppioni. Il consenso a riceverla va verificato a parte.',
     'error_columns' => 'Scegli almeno una colonna.',
-    'tab_export' => 'Esportazione',
+    'tab_export' => 'Esportazione avanzata',
     'role' => 'Ruolo',
     'role_web' => 'Utenti web',
     'role_all' => 'Tutti, manager inclusi',

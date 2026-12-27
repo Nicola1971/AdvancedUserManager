@@ -124,7 +124,7 @@ return array(
     'newsletter' => 'Nur Benutzer für einen Newsletter',
     'newsletter_help' => 'Ohne gesperrte Benutzer, ungültige E-Mails und Duplikate. Die Einwilligung ist gesondert zu prüfen.',
     'error_columns' => 'Wählen Sie mindestens eine Spalte.',
-    'tab_export' => 'Export',
+    'tab_export' => 'Erweiterter Export',
     'role' => 'Rolle',
     'role_web' => 'Web-Benutzer',
     'role_all' => 'Alle, auch Manager',

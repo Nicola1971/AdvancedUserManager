@@ -202,6 +202,9 @@ class AdvancedUserManager
                     $or[] = 'EXISTS (SELECT 1 FROM ' . $table . ' x WHERE x.internalKey = u.id AND (' . implode(' OR ', $x) . '))';
                 }
             }
+            if (count($this->tvs())) {
+                $or[] = 'EXISTS (SELECT 1 FROM ' . $this->table('user_values') . ' v WHERE v.userid = u.id AND (' . $this->tvLike($word) . '))';
+            }
             $w[] = '(' . implode(' OR ', $or) . ')';
         }
 
@@ -316,6 +319,12 @@ class AdvancedUserManager
         return implode(' AND ', $w);
     }
 
+    /** user TVs of Evo 3.x */
+    public function hasTvs()
+    {
+        return count($this->tvs()) > 0;
+    }
+
     public function hasVerified()
     {
         return $this->evo3 && $this->hasAttribute('verified');
@@ -420,10 +429,17 @@ class AdvancedUserManager
                 }
             }
         }
+        foreach ($this->tvValues($in, array_keys($this->tvs())) as $id => $values) {
+            foreach ($values as $tv => $value) {
+                if (trim($value) !== '') {
+                    $rows[$id]['details']['tv_' . $tv] = $value;
+                }
+            }
+        }
         return array_values(array_filter($rows));
     }
 
-    /** optional columns of the exports: the filled fields shown as details */
+    /** the fields shown as details, also optional columns of the exports: key => title */
     public function extraColumns()
     {
         $cols = array();
@@ -435,7 +451,11 @@ class AdvancedUserManager
         foreach ($this->extended as $list) {
             $cols = array_merge($cols, $list);
         }
-        return array_values(array_unique($cols));
+        $titles = array_combine($cols, $cols);
+        foreach ($this->tvs() as $id => $tv) {
+            $titles['tv_' . $id] = $tv['title'];
+        }
+        return $titles;
     }
 
     // ------------------------------------------------------------------ fields of the export tab
@@ -470,6 +490,47 @@ class AdvancedUserManager
             $tvs['tv_' . $id] = $tv['title'];
         }
         return $this->fields = array('standard' => $std, 'extended' => $extended, 'tv' => $tvs);
+    }
+
+    /** values of the user TVs, with the text of the options: user => TV => value */
+    private function tvValues($in, array $ids)
+    {
+        $out = array();
+        if (!count($ids)) {
+            return $out;
+        }
+        $tvs = $this->tvs();
+        foreach ($this->rows('SELECT userid, tmplvarid, value FROM ' . $this->table('user_values') . ' WHERE userid IN (' . $in
+            . ') AND tmplvarid IN (' . implode(',', array_map('intval', $ids)) . ')') as $r) {
+            $labels = $tvs[(int)$r['tmplvarid']]['labels'];
+            $values = array();
+            foreach (explode('||', (string)$r['value']) as $v) {
+                $values[] = isset($labels[trim($v)]) ? $labels[trim($v)] : $v;
+            }
+            $out[(int)$r['userid']][(int)$r['tmplvarid']] = implode(', ', $values);
+        }
+        // the order of the TVs, not the one of the table
+        foreach ($out as $user => $values) {
+            $out[$user] = array_intersect_key(array_replace(array_intersect_key($tvs, $values), $values), $values);
+        }
+        return $out;
+    }
+
+    /** a word in the user TVs: in the value, or in the text of the chosen options */
+    private function tvLike($word)
+    {
+        $plain = array();
+        $or = array();
+        foreach ($this->tvs() as $id => $tv) {
+            $plain[] = $id;
+            foreach ($tv['labels'] as $value => $label) {
+                if (mb_stripos($label, $word, 0, aum_charset()) !== false) {
+                    $or[] = '(v.tmplvarid = ' . $id . " AND CONCAT('||', v.value, '||') LIKE '%||" . $this->like($value) . "||%')";
+                }
+            }
+        }
+        array_unshift($or, '(v.tmplvarid IN (' . implode(',', $plain) . ") AND v.value LIKE '%" . $this->like($word) . "%')");
+        return implode(' OR ', $or);
     }
 
     /** user TVs: linked to a role, or with values */
@@ -534,15 +595,10 @@ class AdvancedUserManager
             }
         }
         if (count($kinds['tv'])) {
-            $tvs = $this->tvs();
-            foreach ($this->rows('SELECT userid, tmplvarid, value FROM ' . $this->table('user_values') . ' WHERE userid IN (' . $in
-                . ') AND tmplvarid IN (' . implode(',', array_map('intval', $kinds['tv'])) . ')') as $r) {
-                $labels = $tvs[(int)$r['tmplvarid']]['labels'];
-                $values = array();
-                foreach (explode('||', (string)$r['value']) as $v) {
-                    $values[] = isset($labels[trim($v)]) ? $labels[trim($v)] : $v;
+            foreach ($this->tvValues($in, $kinds['tv']) as $id => $values) {
+                foreach ($values as $tv => $value) {
+                    $out[$id]['tv_' . $tv] = $value;
                 }
-                $out[(int)$r['userid']]['tv_' . (int)$r['tmplvarid']] = implode(', ', $values);
             }
         }
         return $out;

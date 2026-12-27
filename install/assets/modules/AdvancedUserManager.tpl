@@ -1,7 +1,7 @@
 /**
  * AdvancedUserManager
  *
- * Manage web users in bulk: filters by date, last login, group and email domain, group changes, CSV and PDF export, spam cleaning with backup
+ * Manage users in bulk: filters by date, last login, group and email domain, group changes, CSV and PDF export, spam cleaning with backup
  *
  * @category    module
  * @version     1.0.0
