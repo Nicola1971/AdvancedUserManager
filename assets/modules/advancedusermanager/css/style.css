@@ -50,7 +50,7 @@ body.darkness {
 /* group, role and status: they update the list at once */
 .aum-now {display: flex; flex-wrap: wrap; gap: 12px 22px; margin: 0 0 20px; padding: 0 0 20px; border-bottom: 1px solid var(--aum-line);}
 .aum-now .aum-field {flex: 0 1 280px; min-width: 200px;}
-.aum-field > label:first-child {display: block; font-weight: 600; margin: 0 0 6px;}
+.aum-field > label:first-child, .aum-label {display: block; font-weight: 600; margin: 0 0 6px;}
 .aum-dates {display: flex; gap: 8px;}
 .aum-dates .form-control {flex: 1 1 0; min-width: 0;}
 .aum-dates [type=date] {margin-top: 8px;}

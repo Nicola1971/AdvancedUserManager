@@ -86,8 +86,8 @@ $option = function ($value, $label, $current) {
             <small><?= $L['search_help'] ?><?php if ($x = $aumManager->extendedTables()) { echo ' + ' . aum_h(implode(', ', $x)); } ?><?= $aumManager->hasTvs() ? ' + ' . $L['origin_tv'] : '' ?></small>
         </div>
         <div class="aum-field">
-            <?php // empty label: the buttons stay on the line of the fields ?>
-            <label aria-hidden="true">&nbsp;</label>
+            <?php // empty line: the buttons stay on the line of the fields ?>
+            <span class="aum-label" aria-hidden="true">&nbsp;</span>
             <div class="aum-buttons">
                 <button type="submit" class="btn btn-primary"><i class="fa fa-search"></i> <?= $L['apply'] ?></button>
                 <button type="submit" class="btn btn-secondary" form="aumReset"><?= $L['reset'] ?></button>
@@ -181,7 +181,7 @@ $option = function ($value, $label, $current) {
             <?php $detailTitles = $aumManager->extraColumns();
             foreach ($aumUsers as $u) { ?>
             <tr>
-                <td><?php if ($u['locked']) { ?><i class="fa fa-lock aum-off" title="<?= $L['managers_safe'] . (count($u['why']) ? ' (' . aum_h(implode(', ', array_slice($u['why'], 0, 6)) . (count($u['why']) > 6 ? '...' : '')) . ')' : '') ?>"></i><?php } else { ?><input type="checkbox" class="aum-check-user" value="<?= $u['id'] ?>" aria-label="<?= aum_h($u['username']) ?>" /><?php } ?></td>
+                <td><?php if ($u['locked']) { ?><i class="fa fa-lock aum-off" title="<?= $L['managers_safe'] . (count($u['why']) ? ' (' . aum_h(implode(', ', array_slice($u['why'], 0, 6)) . (count($u['why']) > 6 ? '...' : '')) . ')' : '') ?>"></i><?php } else { ?><input type="checkbox" name="aumUser[]" class="aum-check-user" value="<?= $u['id'] ?>" aria-label="<?= aum_h($u['username']) ?>" /><?php } ?></td>
                 <td><?= $u['id'] ?></td>
                 <td><?php // the managers of 1.4 are listed only to who can open them ?><?php if ($aumCan['edit'] || $u['manager']) { ?><a href="index.php?a=<?= $u['manager'] ? 12 : 88 ?>&amp;id=<?= $u['id'] ?>" target="main"><?= aum_h($u['username']) ?></a><?php } else { echo aum_h($u['username']); } ?><?php if ($u['blocked']) { ?> <span class="aum-badge"><?= $L['status_blocked'] ?></span><?php } ?></td>
                 <td><?= aum_h($u['fullname']) ?></td>
@@ -261,7 +261,7 @@ $option = function ($value, $label, $current) {
                 </select>
             </div>
             <div class="aum-field">
-                <label><?= $L['columns'] ?></label>
+                <span class="aum-label"><?= $L['columns'] ?></span>
                 <div class="aum-columns">
                 <?php foreach (array_keys(AdvancedUserExport::columns()) as $k) { ?>
                     <label><input type="checkbox" name="cols[]" value="<?= $k ?>" data-csv="<?= (int)in_array($k, AdvancedUserExport::defaults('comma'), true) ?>" data-pdf="<?= (int)in_array($k, AdvancedUserExport::defaults('pdf'), true) ?>" /> <?= $L[AdvancedUserExport::columns()[$k]] ?></label>
@@ -307,7 +307,7 @@ $option = function ($value, $label, $current) {
             <tbody>
             <?php foreach ($aumDomains as $d) { ?>
             <tr>
-                <td><input type="checkbox" class="aum-check-domain" name="domain[]" data-n="<?= (int)$d['total'] ?>" value="<?= aum_h($d['domain'] === '' ? AdvancedUserManager::NO_EMAIL : $d['domain']) ?>" aria-label="<?= aum_h($d['domain']) ?>" /></td>
+                <td><input type="checkbox" class="aum-check-domain" name="domain[]" data-n="<?= (int)$d['total'] ?>" value="<?= aum_h($d['domain'] === '' ? AdvancedUserManager::NO_EMAIL : $d['domain']) ?>" aria-label="<?= $d['domain'] === '' ? $L['dom_none'] : aum_h($d['domain']) ?>" /></td>
                 <td><?= $d['domain'] === '' ? '<i>' . $L['dom_none'] . '</i>' : aum_h($d['domain']) ?></td>
                 <td><?= (int)$d['total'] ?></td>
                 <td><?= (int)$d['never'] ?></td>
