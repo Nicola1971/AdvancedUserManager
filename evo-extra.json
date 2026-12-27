@@ -1,0 +1,8 @@
+{
+  "name": "AdvancedUserManager",
+  "type": "module",
+  "name_in_evo": "AdvancedUserManager",
+  "category": "Admin",
+  "description": "Manages web users in bulk: filters, group changes, CSV and PDF export, and spam cleaning with backup",
+  "author": "Nicola1971"
+}
