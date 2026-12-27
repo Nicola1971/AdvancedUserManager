@@ -1,6 +1,6 @@
 <?php
 /**
- * AdvancedUserManager 1.0.0 for Evolution CMS 1.4, 3.1 and 3.5 (PHP 7.4 or later)
+ * AdvancedUserManager 1.0.1 for Evolution CMS 1.4, 3.1 and 3.5 (PHP 7.4 or later)
  *
  * Manages users in bulk: filters, groups, exports, deletion with backup.
  *
@@ -22,7 +22,7 @@ require_once $aumPath . 'classes/AdvancedUserManager.php';
 require_once $aumPath . 'classes/AdvancedUserExport.php';
 require_once $aumPath . 'classes/AdvancedUserPdf.php';
 
-$aumVersion = '1.0.0';
+$aumVersion = '1.0.1';
 $aumEvo3 = defined('EVO_CORE_PATH');
 $aumModuleId = isset($_GET['id']) ? (int)$_GET['id'] : 0;
 aum_charset((string)aum_cfg($modx, 'modx_charset', 'UTF-8'));

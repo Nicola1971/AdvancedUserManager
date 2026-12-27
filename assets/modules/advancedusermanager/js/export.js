@@ -1,4 +1,4 @@
-/* AdvancedUserManager 1.0.0 - export tab */
+/* AdvancedUserManager 1.0.1 - export tab */
 (function () {
     var form = document.getElementById('aumCustom');
     if (!form) {

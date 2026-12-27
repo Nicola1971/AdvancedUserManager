@@ -19,5 +19,9 @@
 
 Install the zip with **Extras**.
 
+## 1.0.1
+- Same spacing and font sizes as MakeExtras.
+- Fixed the browser console warnings about form fields without a label.
+
 ## 1.0.0
 - First release.

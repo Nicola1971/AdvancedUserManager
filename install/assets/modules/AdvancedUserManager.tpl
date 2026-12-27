@@ -4,7 +4,7 @@
  * Manage users in bulk: filters by date, last login, group and email domain, group changes, CSV and PDF export, spam cleaning with backup
  *
  * @category    module
- * @version     1.0.0
+ * @version     1.0.1
  * @author      Nicola Lambathakis
  * @license     http://www.gnu.org/copyleft/gpl.html GNU Public License (GPL)
  * @icon        fa fa-users

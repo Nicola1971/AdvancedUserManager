@@ -1,4 +1,4 @@
-/* AdvancedUserManager 1.0.0 */
+/* AdvancedUserManager 1.0.1 */
 
 // theme mode changed in the manager while the module is open
 (function () {
