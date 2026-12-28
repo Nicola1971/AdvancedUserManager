@@ -1,4 +1,4 @@
-/* AdvancedUserManager 1.0.1 - same sizes and spaces as MakeExtras */
+/* AdvancedUserManager 1.1.0 - same sizes and spaces as MakeExtras */
 body {
     --aum-card: #fff; --aum-text: #2f3640; --aum-line: #e3e7ec; --aum-field: #fff; --aum-field-line: #ced4da;
     --aum-soft: #f3f6f9; --aum-accent: #0b6fc2; --aum-accent-soft: #e5f1fb;
@@ -23,7 +23,7 @@ body > h1 small {margin-left: 6px; font-size: 12px;}
 .aum-tabs {position: relative; z-index: 1; display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0 0 -1px;}
 .aum .aum-tabs a {height: 38px; padding: 0 14px; line-height: 36px; border: 1px solid transparent; border-radius: 4px 4px 0 0; font-size: 13px; text-decoration: none; color: var(--aum-text); opacity: .8;}
 .aum .aum-tabs a:hover {opacity: 1; background: var(--aum-soft);}
-.aum .aum-tabs a.aum-on {font-weight: 600; opacity: 1; border-color: var(--aum-line); border-bottom-color: var(--aum-card); background: var(--aum-card);}
+.aum .aum-tabs a.aum-on {font-weight: 600; opacity: 1; border-color: var(--aum-line); border-bottom: 0; background: var(--aum-card);}
 .aum-tabs + .aum-card {border-top-left-radius: 0;}
 .aum-tabs .fa {margin-right: 2px;}
 
@@ -52,7 +52,7 @@ body > h1 small {margin-left: 6px; font-size: 12px;}
 /* group, role and status: they update the list at once */
 .aum-now {display: flex; flex-wrap: wrap; gap: 12px 16px; margin: 0 0 12px; padding: 0 0 16px; border-bottom: 1px solid var(--aum-line);}
 .aum-now .aum-field {flex: 0 1 280px; min-width: 200px;}
-.aum-field > label:first-child, .aum-label {display: block; font-weight: 600; margin: 0 0 4px;}
+.aum-field > label:first-of-type, .aum-label {display: block; font-weight: 600; margin: 0 0 4px;}
 .aum-dates {display: flex; gap: 8px;}
 .aum-dates .form-control {flex: 1 1 0; min-width: 0;}
 .aum-dates [type=date] {margin-top: 8px;}
@@ -78,7 +78,8 @@ body > h1 small {margin-left: 6px; font-size: 12px;}
 /* tables */
 .aum .table-responsive {border: 1px solid var(--aum-line); border-radius: 4px; overflow-x: auto;}
 .aum table.aum-table {width: 100%; margin: 0; border: 0; border-collapse: collapse; color: var(--aum-text); background: transparent !important; box-shadow: none;}
-.aum .aum-table th {padding: 9px 14px; font-size: 13px; font-weight: 600; text-transform: none; white-space: nowrap; border: 0; color: var(--aum-text); background: var(--aum-soft);}
+.aum .aum-table th {padding: 9px 14px; font-size: 13px !important; font-weight: 600; letter-spacing: normal; text-transform: none !important; white-space: nowrap; border: 0; color: var(--aum-text); background: var(--aum-soft);}
+.aum .aum-table thead, .aum .aum-table thead tr, .aum .aum-table th {border-bottom: 0 !important;}
 .aum .aum-table th a {color: inherit; text-decoration: none;}
 .aum .aum-table td {padding: 9px 14px; font-size: 13px; vertical-align: middle; overflow-wrap: anywhere; border: 0; border-top: 1px solid var(--aum-line); background: transparent;}
 .aum .aum-table tbody tr {background: transparent !important;}
@@ -88,6 +89,11 @@ body > h1 small {margin-left: 6px; font-size: 12px;}
 .aum .aum-more {min-height: 20px; padding: 0 8px; background: transparent; border: 0; box-shadow: none; color: inherit;}
 .aum .aum-more[aria-expanded=true] .fa {transform: rotate(180deg);}
 .aum .aum-details td {border-top: 0; padding-top: 0;}
+.aum .aum-table .aum-extra {min-width: 110px;}
+.aum .aum-table .aum-email {min-width: 170px;}
+.aum-dgroups {display: flex; flex-wrap: wrap; gap: 10px 32px;}
+.aum-dgroups > div {min-width: 180px; max-width: 420px;}
+.aum-dtitle {display: block; margin-bottom: 2px; padding-bottom: 2px; border-bottom: 1px solid var(--aum-line); font-weight: 600; opacity: .75;}
 .aum-off {opacity: .65;}
 .aum-badge, .aum-chip {display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; white-space: nowrap;}
 .aum-badge {color: #fff; background: #b04a16;}
@@ -113,11 +119,28 @@ body > h1 small {margin-left: 6px; font-size: 12px;}
 .aum-radio:hover {background: var(--aum-accent-soft);}
 .aum-radio small {margin-top: 2px; padding-left: 20px;}
 .aum-ask > label[for] {display: block; margin: 14px 0 6px; font-weight: 600;}
+.aum-columns + .aum-label {margin-top: 12px;}
+#aumColumnsModal .aum-box, #aumExportModal .aum-box {max-width: 720px;}
+#aumColumnsModal .aum-box {max-width: 900px;}
+.aum-pickcols {display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 0 26px; margin-bottom: 8px;}
+#aumOrder li {padding: 2px 6px;}
+#aumOrder li span:not(.aum-handle) {flex: 1; overflow-wrap: anywhere;}
+#aumOrder li .btn {margin: 0;}
+.aum-lists {display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 20px 26px; margin-top: 12px;}
+.aum-lists form {margin: 0;}
+.aum-lists label, .aum-lists small {display: block;}
+.aum-lists .btn {margin-top: 10px;}
+.aum-lists [type=file] {padding: 7px 12px;}
+.aum-saved {margin: 0 0 12px; padding: 9px 12px; border-radius: 4px; background: var(--aum-soft); overflow-wrap: anywhere;}
+.aum-saved.aum-left-out {opacity: .5; text-decoration: line-through;}
+/* many fields: the buttons stay in sight */
+#aumColumnsModal .aum-modal-buttons, #aumExportModal .aum-modal-buttons {position: sticky; bottom: -16px; margin: 16px -16px -16px; padding: 12px 16px; border-top: 1px solid var(--aum-line); background: var(--aum-card);}
 .aum-columns {display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 4px 12px;}
 .aum-columns label {overflow-wrap: anywhere;}
 .aum-box progress {width: 100%; height: 12px;}
 .aum-errors {max-height: 180px; overflow: auto; margin-top: 12px; padding: 12px 16px; border-radius: 4px; background: #c2352b; color: #fff;}
 .aum-modal-buttons {display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px;}
+.aum-modal-buttons .aum-left {margin-right: auto;}
 @media (max-width: 700px) {
     .aum {padding: 0 10px 24px;}
     .aum-card {padding: 12px;}
@@ -136,6 +159,13 @@ body > h1 small {margin-left: 6px; font-size: 12px;}
 .aum-who {display: flex; flex-wrap: wrap; align-items: center; gap: 6px 26px; margin-bottom: 12px;}
 .aum-who label {margin: 0;}
 .aum-cond {display: grid; grid-template-columns: 2fr 1.3fr 2fr auto; gap: 8px; align-items: center; margin-bottom: 8px;}
+.aum-condbox {grid-column: 1 / -1;}
+.aum-filters .aum-condbox {padding-top: 12px; border-top: 1px solid var(--aum-line);}
+.aum-match {display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px;}
+.aum-match label {margin: 0; font-weight: 600;}
+.aum .aum-match select {width: auto;}
+.aum-condbar {display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;}
+.aum-condbar small {margin: 0;}
 .aum-build {display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 26px;}
 .aum-buildhead {margin: 0; min-height: 40px; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px;}
 .aum-origin {margin-top: 10px;}
@@ -145,16 +175,20 @@ body > h1 small {margin-left: 6px; font-size: 12px;}
 .aum .aum-add:hover {background: var(--aum-accent-soft);}
 .aum-add:focus-visible {outline: 3px solid rgba(59, 151, 224, .6);}
 .aum-add:disabled {opacity: .4; cursor: default;}
-#aumChosen {margin: 0; padding: 0; list-style: none;}
-#aumChosen li {display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 4px 8px; border: 1px solid var(--aum-line); border-radius: 4px; background: var(--aum-soft);}
-#aumChosen li.aum-drag {opacity: .5;}
+.aum-order {margin: 0; padding: 0; list-style: none;}
+.aum-order li {display: flex; align-items: center; gap: 8px; margin-bottom: 6px; padding: 4px 8px; border: 1px solid var(--aum-line); border-radius: 4px; background: var(--aum-soft);}
+.aum-order li.aum-drag {opacity: .5;}
 #aumChosen .form-control {flex: 1 1 50%; min-width: 0;}
 #aumChosen small {flex: 1 1 30%; margin: 0; overflow-wrap: anywhere;}
+.aum-sort {display: grid; grid-template-columns: auto minmax(0, 2fr) minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 12px;}
+.aum-sort label {margin: 0; font-weight: 600;}
 .aum-handle {padding: 8px; cursor: grab;}
 .aum-finish {display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px 30px;}
+.aum-finish .aum-next {margin-top: 12px;}
 .aum-finish .btn {margin-top: 12px;}
 @media (max-width: 900px) {
     .aum-build {grid-template-columns: minmax(0, 1fr);}
+    .aum-pickcols {grid-template-columns: minmax(0, 1fr);}
     .aum-cond {grid-template-columns: 1fr 1fr;}
     #aumChosen small {display: none;}
 }

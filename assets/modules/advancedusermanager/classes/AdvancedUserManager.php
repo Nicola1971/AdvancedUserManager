@@ -29,6 +29,9 @@ class AdvancedUserManager
     /** the read-only object of the managers of Evo 1.4, or null */
     private $managers = null;
     private $columns = array();
+    private $listColumns = null;
+    /** settings that are not empty and cannot be read: name => true */
+    private $unreadable = array();
     /** users table */
     private $users;
     private $attributes;
@@ -44,6 +47,7 @@ class AdvancedUserManager
     /** Evo 3.x: id => name, total, locked */
     private $roles = null;
     private $fields = null;
+    private $labels = array();
 
     public function __construct($modx, $evo3, $extendedTables = '', $readOnly = false)
     {
@@ -146,6 +150,7 @@ class AdvancedUserManager
             'q' => '', 'domains' => '', 'group' => '', 'status' => '',
             'reg' => '', 'reg1' => '', 'reg2' => '', 'reg0' => '',
             'login' => '', 'login1' => '', 'id1' => '', 'id2' => '', 'role' => '',
+            'conds' => '', 'match' => '', // conditions on the fields: JSON, list of array(key, operator, text)
         );
     }
 
@@ -157,6 +162,9 @@ class AdvancedUserManager
             if (is_array($input) && isset($input[$key]) && is_scalar($input[$key])) {
                 $filters[$key] = trim((string)$input[$key]);
             }
+        }
+        if ($filters['conds'] === '' || $filters['match'] !== 'any') {
+            $filters['match'] = '';
         }
         return $filters;
     }
@@ -316,7 +324,21 @@ class AdvancedUserManager
         if ($f['id2'] !== '') {
             $w[] = 'u.id <= ' . $this->number($f['id2']);
         }
-        return implode(' AND ', $w);
+        $sql = implode(' AND ', $w);
+        if ($f['conds'] !== '') {
+            $sql .= $this->conditions(self::readConditions($f['conds']), $f['match'] === 'any');
+        }
+        return $sql;
+    }
+
+    /** @throws InvalidArgumentException */
+    public static function readConditions($json)
+    {
+        $list = $json === '' ? array() : json_decode($json, true);
+        if (!is_array($list) || $json !== '' && !count($list) || count($list) > 20) {
+            throw new InvalidArgumentException('error_condition');
+        }
+        return aum_from_utf8($list);
     }
 
     /** user TVs of Evo 3.x */
@@ -340,9 +362,9 @@ class AdvancedUserManager
     }
 
     /** ids of all the users that match the filters, or of one page of them */
-    public function ids(array $filters, $sort = 'id', $desc = false, $offset = 0, $limit = 0, array $conditions = array())
+    public function ids(array $filters, $sort = 'id', $desc = false, $offset = 0, $limit = 0, array $conditions = array(), $any = false)
     {
-        return $this->sortedIds($this->where($filters) . $this->conditions($conditions), $sort, $desc, $offset, $limit);
+        return $this->sortedIds($this->where($filters) . $this->conditions($conditions, $any), $sort, $desc, $offset, $limit);
     }
 
     /** the users of the list, in the same order as the page */
@@ -355,16 +377,92 @@ class AdvancedUserManager
     private function sortedIds($where, $sort, $desc, $offset = 0, $limit = 0)
     {
         $order = array(
-            'id' => 'u.id', 'username' => 'u.username', 'fullname' => 'a.fullname',
+            'id' => 'u.id', 'username' => $this->visible('u.username'),
             // domain first: the addresses of the same domain stay together
             'email' => $this->domain(),
-            'created' => $this->created(), 'last' => $this->lastLogin(), 'logins' => 'a.logincount',
+            'created' => $this->created(), 'last' => $this->lastLogin(), 'logins' => 'a.logincount', 'status' => $this->blocked(),
         );
         $dir = $desc ? ' DESC' : ' ASC';
-        $by = 'MIN(' . (isset($order[$sort]) ? $order[$sort] : 'u.id') . ')' . $dir
-            . ($sort === 'email' ? ', MIN(a.email)' . $dir : '') . ', u.id' . $dir;
-        return $this->column('SELECT u.id FROM ' . $this->from() . ' WHERE ' . $where . ' GROUP BY u.id ORDER BY ' . $by
+        $join = '';
+        $source = isset($order[$sort]) ? null : $this->sortSource($sort);
+        if ($source !== null) {
+            list($join, $value) = $source;
+            $value = 'MIN(' . $value . ')';
+            // who has no value is always at the end; numbers by their value, then the texts
+            $number = $value . " REGEXP '^-?[0-9]+([.,][0-9]+)?$'";
+            $by = "TRIM(COALESCE($value, '')) = '', CASE WHEN $number THEN 0 ELSE 1 END$dir, "
+                . "CASE WHEN $number THEN REPLACE($value, ',', '.') + 0 ELSE 0 END$dir, $value$dir, u.id$dir";
+        } else {
+            $by = 'MIN(' . (isset($order[$sort]) ? $order[$sort] : 'u.id') . ')' . $dir
+                . ($sort === 'email' ? ', MIN(a.email)' . $dir : '') . ', u.id' . $dir;
+        }
+        return $this->column('SELECT u.id FROM ' . $this->from() . $join . ' WHERE ' . $where . ' GROUP BY u.id ORDER BY ' . $by
             . ($limit ? ' LIMIT ' . (int)$offset . ', ' . (int)$limit : ''));
+    }
+
+    /**
+     * JOIN and value to sort by a field that is not a plain column of the list.
+     * One row for each user, read once: the extra tables can have no index.
+     *
+     * @return array|null null: no such field here
+     */
+    private function sortSource($key)
+    {
+        if (!$this->isField($key)) {
+            return null;
+        }
+        $join = function ($sql) {
+            return ' LEFT JOIN (' . $sql . ') s ON s.aum_user = u.id';
+        };
+        if ($key === 'groups') {
+            return array($join('SELECT g.`' . $this->linkUser . '` AS aum_user, MIN(n.name) AS aum_value FROM ' . $this->groupLinks . ' g INNER JOIN '
+                . $this->groupNames . ' n ON n.id = g.`' . $this->linkGroup . '` GROUP BY g.`' . $this->linkUser . '`'), 's.aum_value');
+        }
+        if ($key === 'role') {
+            return $this->evo3 || $this->readOnly ? array(' LEFT JOIN ' . $this->table('user_roles') . ' s ON s.id = a.role', 's.name') : null;
+        }
+        if (!preg_match('/^(a|e|tv)_(.+)$/', $key === 'fullname' ? 'a_fullname' : $key, $m)) {
+            return null;
+        }
+        if ($m[1] === 'a') {
+            $col = '`' . $m[2] . '`';
+            return $m[2] === 'dob' || $m[2] === 'gender' ? array('', "NULLIF(a.$col, 0)")
+                : array($join('SELECT internalKey AS aum_user, MIN(' . $this->visible($col, true) . ') AS aum_value FROM ' . $this->attributes . ' GROUP BY internalKey'), 's.aum_value');
+        }
+        if ($m[1] === 'e') {
+            foreach ($this->extended as $table => $cols) {
+                if (in_array($m[2], $cols, true)) {
+                    return array($join('SELECT internalKey AS aum_user, MIN(' . $this->visible('`' . $m[2] . '`', true) . ') AS aum_value FROM ' . $table . ' GROUP BY internalKey'), 's.aum_value');
+                }
+            }
+            return null;
+        }
+        // user TV: by the text of the first chosen option, the one that is shown
+        $tvs = $this->tvs();
+        $value = 'value';
+        if (count($tvs[(int)$m[2]]['labels'])) {
+            $value = "CASE SUBSTRING_INDEX(value, '||', 1)";
+            foreach ($tvs[(int)$m[2]]['labels'] as $v => $label) {
+                $value .= " WHEN '" . $this->escape($v) . "' THEN '" . $this->escape($label) . "'";
+            }
+            $value .= ' ELSE value END';
+        } elseif ($tvs[(int)$m[2]]['type'] === 'date') {
+            $value = $this->tvDate();
+        }
+        return array($join('SELECT userid AS aum_user, MIN(' . $this->visible($value, true) . ') AS aum_value FROM ' . $this->table('user_values')
+            . ' WHERE tmplvarid = ' . (int)$m[2] . ' GROUP BY userid'), 's.aum_value');
+    }
+
+    /** the date of a TV, saved as the manager shows it (28-12-2026), in an order that can be sorted */
+    private function tvDate()
+    {
+        $parts = array('dd-mm-YYYY' => array(7, 4, 1), 'mm/dd/YYYY' => array(7, 1, 4));
+        $format = (string)aum_cfg($this->modx, 'datetime_format', 'dd-mm-YYYY');
+        if (!isset($parts[$format])) {
+            return 'value'; // YYYY/mm/dd
+        }
+        list($y, $m, $d) = $parts[$format];
+        return "CASE WHEN value REGEXP '^[0-9]{2}[-/][0-9]{2}[-/][0-9]{4}' THEN CONCAT(SUBSTRING(value, $y, 4), '-', SUBSTRING(value, $m, 2), '-', SUBSTRING(value, $d, 2), SUBSTRING(value, 11)) ELSE value END";
     }
 
     /** the ids of the list that can be changed */
@@ -378,9 +476,17 @@ class AdvancedUserManager
         return $out;
     }
 
-    public static function sorts()
+    /** any field: standard, WebLoginPE, user TV */
+    public function isSort($key)
     {
-        return array('id', 'username', 'fullname', 'email', 'created', 'last', 'logins');
+        return is_string($key) && $this->isField($key);
+    }
+
+    /** the columns of the list, for who did not choose them */
+    public function defaultColumns()
+    {
+        $cols = array('id', 'username', 'fullname', 'email', 'created', 'last', 'logins', 'groups');
+        return $this->evo3 || $this->managers !== null ? array_merge($cols, array('role')) : $cols;
     }
 
     /** the data of the users, in the order of the ids */
@@ -492,6 +598,38 @@ class AdvancedUserManager
         return $this->fields = array('standard' => $std, 'extended' => $extended, 'tv' => $tvs);
     }
 
+    /**
+     * The fields as they are shown to choose from: standard, WebLoginPE, and the
+     * user TVs in the categories of the site, like in the profile of the user.
+     *
+     * @return array list of array(title, fields: key => title)
+     */
+    public function fieldGroups(array $lang)
+    {
+        $groups = array();
+        foreach ($this->fields() as $origin => $list) {
+            foreach ($list as $key => $title) {
+                $id = $origin;
+                $name = $lang['origin_' . $origin];
+                if ($origin === 'standard') {
+                    $title = $lang[$title];
+                } elseif ($origin === 'tv') {
+                    $tvs = $this->tvs();
+                    $tv = $tvs[(int)substr($key, 3)];
+                    if ($tv['category'] && $tv['category_name'] !== '') {
+                        $id = 'tv' . $tv['category'];
+                        $name = $tv['category_name'];
+                    }
+                }
+                if (!isset($groups[$id])) {
+                    $groups[$id] = array($name, array());
+                }
+                $groups[$id][1][$key] = $title;
+            }
+        }
+        return array_values($groups);
+    }
+
     /** values of the user TVs, with the text of the options: user => TV => value */
     private function tvValues($in, array $ids)
     {
@@ -548,7 +686,12 @@ class AdvancedUserManager
         if (count($this->columns($this->table('user_role_vars')))) {
             $in .= ' UNION SELECT tmplvarid FROM ' . $this->table('user_role_vars');
         }
-        foreach ($this->rows('SELECT id, name, caption, elements FROM ' . $this->table('site_tmplvars') . ' WHERE id IN (' . $in . ') ORDER BY `rank`, name') as $r) {
+        // the order of the profile of the user in the manager: category, order in the role, order of the TV
+        $rank = count($this->columns($this->table('user_role_vars')))
+            ? 'COALESCE((SELECT MIN(r.`rank`) FROM ' . $this->table('user_role_vars') . ' r WHERE r.tmplvarid = t.id), 0)' : '0';
+        foreach ($this->rows('SELECT t.id, t.type, t.name, t.caption, t.elements, c.id AS cat_id, c.category AS cat_name FROM ' . $this->table('site_tmplvars')
+            . ' t LEFT JOIN ' . $this->table('categories') . ' c ON c.id = t.category WHERE t.id IN (' . $in . ') ORDER BY COALESCE(c.`rank`, 0), COALESCE(c.id, 0), '
+            . $rank . ', t.`rank`, t.id') as $r) {
             $labels = array();
             // Label==value||Label==value. A list made by a query (@SELECT, @EVAL...) keeps its values.
             if (strpos((string)$r['elements'], '==') !== false && $r['elements'][0] !== '@') {
@@ -559,7 +702,7 @@ class AdvancedUserManager
                     }
                 }
             }
-            $tvs[(int)$r['id']] = array('title' => trim($r['caption']) !== '' ? trim($r['caption']) : $r['name'], 'labels' => $labels);
+            $tvs[(int)$r['id']] = array('name' => $r['name'], 'category' => (int)$r['cat_id'], 'category_name' => trim((string)$r['cat_name']), 'type' => $r['type'], 'title' => trim($r['caption']) !== '' ? trim($r['caption']) : $r['name'], 'labels' => $labels);
         }
         return $tvs;
     }
@@ -614,95 +757,600 @@ class AdvancedUserManager
         return false;
     }
 
+    /** operators of the conditions: true if they need a text */
+    public static function operators()
+    {
+        return array('filled' => false, 'empty' => false, 'equals' => true, 'not_equals' => true, 'contains' => true, 'not_contains' => true,
+            'starts' => true, 'ends' => true, 'in' => true, 'gt' => true, 'gte' => true, 'lt' => true, 'lte' => true);
+    }
+
+    /** texts of the values saved as codes, besides the ones of the TVs: key => value => text */
+    public function setLabels(array $labels)
+    {
+        $this->labels = $labels;
+        if ($this->managers !== null) {
+            $this->managers->setLabels($labels);
+        }
+    }
+
+    private function fieldLabels($key)
+    {
+        if (strpos($key, 'tv_') === 0) {
+            $tvs = $this->tvs();
+            return $tvs[(int)substr($key, 3)]['labels'];
+        }
+        return isset($this->labels[$key]) ? $this->labels[$key] : array();
+    }
+
+    /** date: it has its own operators; number and text have the same ones */
+    public function fieldType($key)
+    {
+        if (strpos($key, 'tv_') === 0) {
+            $tvs = $this->tvs();
+            return $tvs[(int)substr($key, 3)]['type'] === 'date' ? 'date' : 'text';
+        }
+        return in_array($key, array('created', 'last', 'a_dob'), true) ? 'date' : 'text';
+    }
+
     /**
-     * SQL of the conditions on the fields: array(key, filled|empty|contains|equals, text)
+     * The fields to choose from for a condition, in the same order as fieldGroups().
+     *
+     * @return array list of array(key, title, number of the group, type, texts to suggest)
+     */
+    public function conditionFields(array $lang)
+    {
+        $out = array();
+        foreach ($this->fieldGroups($lang) as $i => $group) {
+            foreach ($group[1] as $key => $title) {
+                $texts = array_values($this->fieldLabels($key));
+                if ($key === 'groups') {
+                    $texts = array_column($this->groups(), 'name');
+                } elseif ($key === 'role') {
+                    $texts = array_values(array_filter(array_column($this->listedRoles(), 'name'), 'strlen'));
+                } elseif ($key === 'status') {
+                    continue; // it has its own filter
+                }
+                $out[] = array($key, $title, $i, $this->fieldType($key), $texts);
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * SQL of the conditions on the fields, to add to a WHERE.
+     *
+     * @param array $conditions list of array(key, operator, text)
+     * @param bool $any true: one of them is enough
+     * @throws InvalidArgumentException a condition that cannot be understood is never ignored
+     */
+    private function conditions(array $conditions, $any = false)
+    {
+        $sql = array();
+        foreach ($conditions as $c) {
+            if (!is_array($c) || !isset($c[0], $c[1], $c[2]) || !is_string($c[0]) || !is_string($c[1]) || !is_string($c[2])) {
+                throw new InvalidArgumentException('error_condition');
+            }
+            $sql[] = $this->condition($c[0], $c[1], trim($c[2]));
+        }
+        return count($sql) ? ' AND (' . implode($any ? ' OR ' : ' AND ', $sql) . ')' : '';
+    }
+
+    private function condition($key, $op, $text)
+    {
+        $operators = self::operators();
+        $known = $this->isField($key) && $key !== 'status';
+        // the managers of Evo 1.4 do not have the WebLoginPE fields: for them those are empty
+        $absent = $this->readOnly && !$known && $key !== 'role' || $key === 'role' && !$this->evo3 && !$this->readOnly;
+        if (!isset($operators[$op]) || $operators[$op] && $text === '' || !$known && !$this->readOnly) {
+            throw new InvalidArgumentException('error_condition');
+        }
+        // "is not" is everybody but the ones that are, who has no value included
+        $opposite = array('empty' => 'filled', 'not_equals' => 'equals', 'not_contains' => 'contains');
+        $not = isset($opposite[$op]);
+        $test = $this->fieldTest($key, $not ? $opposite[$op] : $op, $text, $absent ? 'text' : $this->fieldType($key));
+        if ($absent) {
+            return $not ? '1 = 1' : '1 = 0';
+        }
+        $kind = preg_match('/^(a|e|tv)_(.+)$/', $key, $m) ? $m[1] : '';
+        $plain = array('id' => 'u.id', 'username' => 'u.username', 'email' => 'a.email', 'fullname' => 'a.fullname', 'logins' => 'COALESCE(a.logincount, 0)',
+            'created' => $this->created(), 'last' => $this->lastLogin());
+        if ($kind === 'e') {
+            $or = array();
+            foreach ($this->extended as $table => $cols) {
+                if (in_array($m[2], $cols, true)) {
+                    $or[] = 'u.id IN (SELECT x.internalKey FROM ' . $table . ' x WHERE ' . $test('x.`' . $m[2] . '`') . ')';
+                }
+            }
+            $w = implode(' OR ', $or);
+        } elseif ($kind === 'tv') {
+            $w = 'u.id IN (SELECT v.userid FROM ' . $this->table('user_values') . ' v WHERE v.tmplvarid = ' . (int)$m[2] . ' AND '
+                . $test($this->fieldType($key) === 'date' ? $this->tvDate() : 'v.value') . ')';
+        } elseif ($key === 'groups') {
+            $w = 'u.id IN (SELECT g.`' . $this->linkUser . '` FROM ' . $this->groupLinks . ' g INNER JOIN ' . $this->groupNames . ' n ON n.id = g.`'
+                . $this->linkGroup . '` WHERE ' . $test('n.name') . ')';
+        } elseif ($key === 'role') {
+            $w = 'a.role IN (SELECT r.id FROM ' . $this->table('user_roles') . ' r WHERE ' . $test('r.name') . ')';
+        } else {
+            $w = $test($kind === 'a' ? 'a.`' . $m[2] . '`' : $plain[$key]);
+        }
+        return $not ? 'NOT COALESCE((' . $w . '), 0)' : '(' . $w . ')';
+    }
+
+    /**
+     * The function that writes the test of one operator on a column.
      *
      * @throws InvalidArgumentException
      */
-    private function conditions(array $conditions)
+    private function fieldTest($key, $op, $text, $type)
     {
-        $sql = '';
-        foreach ($conditions as $c) {
-            list($key, $op, $text) = $c;
-            if ($this->readOnly && strpos($key, 'e_') === 0) {
-                $sql .= $op === 'empty' ? '' : ' AND 1 = 0'; // the managers have no WebLoginPE fields
-                continue;
-            }
-            if (!preg_match('/^(?:(a|e|tv)_(\w+)|username|email|fullname)$/D', $key, $m) || !$this->isField($key)
-                || !in_array($op, array('filled', 'empty', 'contains', 'equals'), true) || (trim($text) === '' && ($op === 'contains' || $op === 'equals'))) {
+        $signs = array('gt' => '>', 'gte' => '>=', 'lt' => '<', 'lte' => '<=');
+        if ($type === 'date' && $op !== 'filled') {
+            if ($op !== 'equals' && !isset($signs[$op])) {
                 throw new InvalidArgumentException('error_condition');
             }
-            $kind = isset($m[1]) ? $m[1] : '';
-            $labels = array();
-            if ($kind === 'tv') {
-                $tvs = $this->tvs();
-                $labels = $tvs[(int)$m[2]]['labels'];
+            $from = $this->day($text);
+            if (strpos($key, 'tv_') === 0) {
+                return function ($col) use ($op, $signs, $text) {
+                    $day = "LEFT(REPLACE($col, '/', '-'), 10)";
+                    return "($day REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND $day " . ($op === 'equals' ? '=' : $signs[$op]) . " '" . $text . "')";
+                };
             }
-            $test = function ($col) use ($key, $op, $text, $labels, $kind) {
-                if ($op === 'filled' || $op === 'empty') {
-                    return "TRIM(COALESCE($col, '')) NOT IN (''" . ($key === 'a_dob' || $key === 'a_gender' ? ", '0'" : '') . ')';
-                }
-                // the text of the option is searched too, and the entities written by WebLoginPE
-                $texts = array(trim($text), htmlentities(trim($text), ENT_QUOTES, aum_charset()));
-                $or = array();
-                foreach (array_unique($texts) as $t) {
-                    if ($op === 'contains') {
-                        $or[] = $col . " LIKE '%" . $this->like($t) . "%'";
-                    } else {
-                        $or[] = 'TRIM(' . $col . ") = '" . $this->escape($t) . "'";
-                        if ($kind === 'tv') {
-                            $or[] = "CONCAT('||', $col, '||') LIKE '%||" . $this->like($t) . "||%'";
-                        }
+            $next = $this->day($text, 1);
+            $tests = array('equals' => ">= $from AND {col} < $next", 'gt' => ">= $next", 'gte' => ">= $from", 'lt' => "< $from", 'lte' => "< $next");
+            return function ($col) use ($op, $tests) {
+                return "($col <> 0 AND $col " . str_replace('{col}', $col, $tests[$op]) . ')';
+            };
+        }
+        if ($op === 'filled') {
+            $zero = in_array($key, array('created', 'last', 'a_dob', 'a_gender'), true) ? ", '0'" : '';
+            return function ($col) use ($zero) {
+                return $this->visible("COALESCE($col, '')") . " NOT IN (''" . $zero . ')';
+            };
+        }
+        if (isset($signs[$op])) {
+            // numbers with numbers, dates with dates: the other values never match
+            if (preg_match('/^-?\d{1,15}([.,]\d{1,10})?$/D', $text)) {
+                $n = str_replace(',', '.', $text);
+                return function ($col) use ($op, $signs, $n) {
+                    $col = $this->visible($col);
+                    return "($col REGEXP '^-?[0-9]+([.,][0-9]+)?$' AND REPLACE($col, ',', '.') + 0 " . $signs[$op] . ' ' . $n . ')';
+                };
+            }
+            if (!preg_match('/^\d{4}-\d{2}-\d{2}$/D', $text)) {
+                throw new InvalidArgumentException('error_number');
+            }
+            $this->day($text);
+            return function ($col) use ($op, $signs, $text) {
+                $col = $this->visible($col);
+                return "($col REGEXP '^[0-9]{4}-[0-9]{2}-[0-9]{2}' AND $col NOT LIKE '0000%' AND LEFT($col, 10) " . $signs[$op] . " '" . $text . "')";
+            };
+        }
+        $texts = $op === 'in' ? preg_split('/\s*[,;\r\n]\s*/', $text, -1, PREG_SPLIT_NO_EMPTY) : array($text);
+        if (!count($texts)) {
+            throw new InvalidArgumentException('error_condition');
+        }
+        $op = $op === 'in' ? 'equals' : $op;
+        $labels = $this->fieldLabels($key);
+        $lower = function ($s) {
+            return function_exists('mb_strtolower') ? mb_strtolower($s, aum_charset()) : strtolower($s);
+        };
+        $before = $op === 'contains' || $op === 'ends' ? '%' : '';
+        $after = $op === 'contains' || $op === 'starts' ? '%' : '';
+        $listed = $op === 'equals' && strpos($key, 'tv_') === 0; // one of the chosen options is enough
+        return function ($col) use ($texts, $op, $labels, $lower, $before, $after, $listed) {
+            $or = array();
+            $seen = $this->visible($col);
+            foreach ($texts as $text) {
+                // the entities written by WebLoginPE are searched too
+                foreach (array_unique(array($text, htmlentities($text, ENT_QUOTES, aum_charset()))) as $t) {
+                    $or[] = $op === 'equals' ? "$seen = '" . $this->escape($t) . "'" : "$seen LIKE '" . $before . $this->like($t) . $after . "'";
+                    if ($listed) {
+                        $or[] = "CONCAT('||', $col, '||') LIKE '%||" . $this->like($t) . "||%'";
                     }
                 }
-                $lower = function ($s) {
-                    return function_exists('mb_strtolower') ? mb_strtolower($s, aum_charset()) : strtolower($s);
-                };
+                // and the text of the options, that is what the person sees
+                $t = $lower($text);
                 foreach ($labels as $value => $label) {
-                    $found = $op === 'contains' ? strpos($lower($label), $lower(trim($text))) !== false : $lower($label) === $lower(trim($text));
-                    if ($found) {
+                    $l = $lower($label);
+                    if ($op === 'equals' ? $l === $t : ($op === 'contains' ? strpos($l, $t) !== false
+                        : ($op === 'starts' ? strpos($l, $t) === 0 : substr($l, -strlen($t)) === $t))) {
                         $or[] = "CONCAT('||', $col, '||') LIKE '%||" . $this->like($value) . "||%'";
                     }
                 }
-                return '(' . implode(' OR ', $or) . ')';
-            };
-            if ($kind === 'e') {
-                $or = array();
-                foreach ($this->extended as $table => $cols) {
-                    if (in_array($m[2], $cols, true)) {
-                        $or[] = 'EXISTS (SELECT 1 FROM ' . $table . ' x WHERE x.internalKey = u.id AND ' . $test('x.`' . $m[2] . '`') . ')';
-                    }
-                }
-                $w = '(' . implode(' OR ', $or) . ')';
-            } elseif ($kind === 'tv') {
-                $w = 'EXISTS (SELECT 1 FROM ' . $this->table('user_values') . ' v WHERE v.userid = u.id AND v.tmplvarid = ' . (int)$m[2] . ' AND ' . $test('v.value') . ')';
-            } else {
-                $w = $test($kind === 'a' ? 'a.`' . $m[2] . '`' : ($key === 'username' ? 'u.username' : 'a.`' . $key . '`'));
             }
-            $sql .= ' AND ' . ($op === 'empty' ? 'NOT ' : '') . '(' . $w . ')';
+            return '(' . implode(' OR ', $or) . ')';
+        };
+    }
+
+    // ------------------------------------------------------------------ templates
+
+    /**
+     * Saved in the system settings: the same for every manager.
+     *
+     * @param string $kind exports (advanced export) or views (columns and search of the list)
+     * @return array id => template, texts in UTF-8
+     */
+    public function templates($kind = 'exports')
+    {
+        return $this->setting('advancedusermanager_' . $kind);
+    }
+
+    /**
+     * Nothing is ever written over templates that cannot be read, and a copy of
+     * the ones of before stays in the folder of the backups.
+     *
+     * @param string $dir folder of the copies, '' if there is none
+     * @param bool $force also over templates that cannot be read (recovery)
+     * @throws InvalidArgumentException
+     */
+    public function saveTemplates(array $list, $kind = 'exports', $dir = '', $force = false)
+    {
+        $name = 'advancedusermanager_' . $kind;
+        $now = $this->setting($name);
+        if (isset($this->unreadable[$name]) && !$force) {
+            throw new InvalidArgumentException('error_unreadable');
         }
-        return $sql;
-    }
-
-    // ------------------------------------------------------------------ export templates
-
-    /** saved in the system settings: the same for every manager. id => template */
-    public function templates()
-    {
-        $raw = $this->value('SELECT setting_value FROM ' . $this->table('system_settings') . " WHERE setting_name = 'advancedusermanager_exports'");
-        $list = json_decode((string)base64_decode((string)$raw), true);
-        return is_array($list) ? $list : array();
-    }
-
-    /** @throws InvalidArgumentException */
-    public function saveTemplates(array $list)
-    {
-        // base64: the settings end up in the PHP cache of the site and in the placeholders of the parser
-        $raw = base64_encode(json_encode($list));
-        if (strlen($raw) > 60000) {
+        if ($now == $list && !isset($this->unreadable[$name])) {
+            return;
+        }
+        if ($dir !== '') {
+            $this->copyTemplates($dir);
+        }
+        if (!$this->saveSetting($name, $list)) {
             throw new InvalidArgumentException('error_templates');
         }
-        $this->query('REPLACE INTO ' . $this->table('system_settings') . " (setting_name, setting_value) VALUES ('advancedusermanager_exports', '" . $raw . "')");
+        if ($this->setting($name) != $list) {
+            throw new InvalidArgumentException('error_saved'); // the message must say what the database really has
+        }
+    }
+
+    /** the templates as they are in the database, one line for each row; the last 30 copies are kept */
+    private function copyTemplates($dir)
+    {
+        $text = '';
+        foreach (array('views', 'exports') as $kind) {
+            foreach ($this->rawSettings('advancedusermanager_' . $kind) as $raw) {
+                if ($raw !== '' && $raw !== base64_encode('[]')) {
+                    $text .= 'advancedusermanager_' . $kind . '=' . $raw . "\n";
+                }
+            }
+        }
+        $copies = aum_copies($dir);
+        if ($text === '' || count($copies) && @file_get_contents($dir . $copies[0]) === $text) {
+            return;
+        }
+        if (@file_put_contents($dir . 'templates_' . date('Y-m-d_His') . '_' . bin2hex(random_bytes(8)) . '.txt', $text) === strlen($text)) {
+            foreach (array_slice($copies, 29) as $old) {
+                @unlink($dir . $old);
+            }
+        }
+    }
+
+    /**
+     * Adds to the templates the ones of a copy that are missing. The ones of
+     * now never change: a different version comes back with another name.
+     *
+     * @param string $text a copy of this module, or any file with the settings: siteCache.idx.php, a dump of the database
+     * @param array $notes what does not match on this site: list of array(key of the language file, placeholders)
+     * @return int templates added
+     */
+    public function recoverTemplates($text, $dir = '', array &$notes = array())
+    {
+        $added = 0;
+        $from = self::readNames($text);
+        if ($from !== null && $from['site'] === md5(MODX_SITE_URL)) {
+            $from = null; // a file of this same site: the numbers are the same
+        }
+        foreach (array('views', 'exports') as $kind) {
+            $list = $this->templates($kind);
+            $before = count($list);
+            foreach (self::readTemplates($text, $kind) as $t) {
+                $about = array();
+                if ($from !== null) {
+                    $t = $this->adaptTemplate($t, $kind, $from, $about);
+                }
+                $same = false;
+                $names = array();
+                foreach ($list as $have) {
+                    $names[] = $have['name'];
+                    $same = $same || array('name' => '') + $have == array('name' => '') + $t
+                        && preg_replace('/ \(\d+\)$/', '', $have['name']) === preg_replace('/ \(\d+\)$/', '', $t['name']);
+                }
+                if ($same) {
+                    continue;
+                }
+                $name = $t['name'];
+                for ($n = 2; in_array($t['name'], $names, true); $n++) {
+                    $t['name'] = $name . ' (' . $n . ')';
+                }
+                $list[($kind === 'views' ? 'v' : 't') . bin2hex(random_bytes(5))] = $t;
+                foreach ($about as $key => $what) {
+                    $notes[] = array($key, aum_from_utf8(array('name' => $t['name'], 'list' => implode(', ', array_unique($what)))));
+                }
+            }
+            if (count($list) > $before) {
+                $this->saveTemplates($list, $kind, $dir, true);
+                $added += count($list) - $before;
+            }
+        }
+        return $added;
+    }
+
+    /** all the templates, to keep them or to take them to another site: with the names behind the numbers of this one */
+    public function exportTemplates()
+    {
+        $names = array('site' => md5(MODX_SITE_URL), 'groups' => array(), 'roles' => array(), 'tvs' => array());
+        foreach ($this->groups() as $g) {
+            $names['groups'][(int)$g['id']] = $g['name'];
+        }
+        foreach ($this->roles() as $id => $role) {
+            $names['roles'][$id] = $role['name'];
+        }
+        foreach ($this->tvs() as $id => $tv) {
+            $names['tvs'][$id] = $tv['name'];
+        }
+        return 'advancedusermanager_views=' . base64_encode(json_encode($this->templates('views'))) . "\n"
+            . 'advancedusermanager_exports=' . base64_encode(json_encode($this->templates('exports'))) . "\n"
+            . 'advancedusermanager_names=' . base64_encode(json_encode(aum_to_utf8($names))) . "\n";
+    }
+
+    /** @return array|null null: the text does not say which site it comes from */
+    private static function readNames($text)
+    {
+        if (!preg_match('#advancedusermanager_names=([A-Za-z0-9+/]{8,}={0,2})#', (string)$text, $m)) {
+            return null;
+        }
+        $in = json_decode((string)base64_decode($m[1]), true);
+        $out = array('site' => isset($in['site']) && is_string($in['site']) ? $in['site'] : '');
+        foreach (array('groups', 'roles', 'tvs') as $key) {
+            $out[$key] = isset($in[$key]) && is_array($in[$key]) ? array_filter($in[$key], 'is_string') : array();
+        }
+        return $out;
+    }
+
+    /**
+     * A template of another site: groups, roles and user TVs have other numbers
+     * here, so they are matched by name. What this site does not have is never
+     * applied to something else: a column is left out, a filter gives an error
+     * until it is chosen again.
+     */
+    private function adaptTemplate(array $t, $kind, array $from, array &$about)
+    {
+        $lower = function ($s) {
+            return function_exists('mb_strtolower') ? mb_strtolower(trim($s), 'UTF-8') : strtolower(trim($s));
+        };
+        $here = array('groups' => array(), 'roles' => array(), 'tvs' => array(), 'extended' => array());
+        foreach (aum_to_utf8($this->groups()) as $g) {
+            $here['groups'][$lower($g['name'])] = (string)$g['id'];
+        }
+        foreach (aum_to_utf8($this->roles()) as $id => $role) {
+            $here['roles'][$lower($role['name'])] = (string)$id;
+        }
+        foreach ($this->tvs() as $id => $tv) {
+            $here['tvs'][$lower($tv['name'])] = 'tv_' . $id;
+        }
+        foreach ($this->extended as $cols) {
+            foreach ($cols as $col) {
+                $here['extended'][$lower($col)] = 'e_' . $col;
+            }
+        }
+        $missing = array();
+        // the same field has the same name in the user TVs of 3.x and in the WebLoginPE table of 1.4
+        $field = function ($key) use ($from, $here, $lower, &$missing) {
+            if (preg_match('/^(e|tv)_(.+)$/D', $key, $m)) {
+                $name = $m[1] === 'e' ? $m[2] : (isset($from['tvs'][$m[2]]) ? $from['tvs'][$m[2]] : $key);
+                // from 1.4 to 3.x the user TVs come first: an upgraded site can still have the old, no longer updated table
+                foreach ($m[1] === 'e' && (!$this->evo3 || count($from['tvs'])) ? array('extended', 'tvs') : array('tvs', 'extended') as $where) {
+                    if (isset($here[$where][$lower($name)])) {
+                        return $here[$where][$lower($name)];
+                    }
+                }
+                $missing[] = $name;
+                return null;
+            }
+            if (!$this->isField($key)) {
+                $missing[] = $key;
+                return null;
+            }
+            return $key;
+        };
+        $number = function ($id, $what) use ($from, $here, $lower, &$missing) {
+            $name = isset($from[$what][$id]) ? $from[$what][$id] : '#' . $id;
+            if (isset($here[$what][$lower($name)])) {
+                return $here[$what][$lower($name)];
+            }
+            $missing[] = $name;
+            return null;
+        };
+        $conditions = function (array $list) use ($field, $here, $lower, &$missing, &$about) {
+            foreach ($list as $i => $c) {
+                $key = $field($c[0]);
+                $list[$i][0] = $key === null ? 'missing_' . $c[0] : $key; // unknown on purpose: it must not be skipped
+                if ($c[0] === 'id') {
+                    $about['upload_ids'][] = $c[2];
+                }
+                if (($c[0] === 'groups' || $c[0] === 'role') && in_array($c[1], array('equals', 'not_equals', 'in'), true)) {
+                    foreach ($c[1] === 'in' ? preg_split('/\s*[,;]\s*/', $c[2], -1, PREG_SPLIT_NO_EMPTY) : array($c[2]) as $name) {
+                        if (!isset($here[$c[0] === 'role' ? 'roles' : 'groups'][$lower($name)])) {
+                            $missing[] = $name;
+                        }
+                    }
+                }
+            }
+            return $list;
+        };
+        if ($kind === 'views') {
+            $t['columns'] = array_values(array_unique(array_filter(array_map($field, $t['columns']))));
+            if (is_array($t['filters'])) {
+                foreach (array('group' => 'groups', 'role' => 'roles') as $key => $what) {
+                    if (preg_match('/^[1-9]\d*$/D', $t['filters'][$key])) {
+                        $id = $number($t['filters'][$key], $what);
+                        $t['filters'][$key] = $id === null ? 'missing' : $id;
+                    }
+                }
+                if ($t['filters']['id1'] !== '' || $t['filters']['id2'] !== '') {
+                    $about['upload_ids'][] = $t['filters']['id1'] . ' / ' . $t['filters']['id2'];
+                }
+                $list = $t['filters']['conds'] === '' ? null : json_decode($t['filters']['conds'], true);
+                if (is_array($list) && count($list) === count(array_filter($list, function ($c) {
+                    return is_array($c) && array_keys($c) === array(0, 1, 2) && count(array_filter($c, 'is_string')) === 3;
+                }))) {
+                    $t['filters']['conds'] = json_encode($conditions($list));
+                }
+            }
+        } else {
+            $fields = array();
+            foreach ($t['fields'] as $f) {
+                $key = $field($f[0]);
+                if ($key !== null) {
+                    $fields[] = array($key, $f[1]);
+                }
+            }
+            $t['fields'] = $fields;
+            $t['conditions'] = $conditions($t['conditions']);
+            if ($t['who'] === 'group') {
+                $t['group'] = (int)$number($t['group'], 'groups'); // 0: to be chosen again
+            }
+        }
+        $sort = $field($t['sort']);
+        $t['sort'] = $sort === null ? 'id' : $sort;
+        if (count($missing)) {
+            $about = array('upload_missing' => $missing) + $about;
+        }
+        return $t;
+    }
+
+    /** the templates written in a text, all the versions; what does not look like a template is left out */
+    public static function readTemplates($text, $kind)
+    {
+        $out = array();
+        $text = str_replace('\\/', '/', (string)$text);
+        preg_match_all('#advancedusermanager_' . $kind . '(?:\W{1,12}|\W{1,8}setting_value\W{1,8})([A-Za-z0-9+/]{8,}={0,2})#', $text, $found);
+        foreach (array_unique($found[1]) as $raw) {
+            $list = json_decode((string)base64_decode($raw), true);
+            foreach (is_array($list) ? $list : array() as $t) {
+                $t = is_array($t) ? self::cleanTemplate($t, $kind) : null;
+                if ($t !== null) {
+                    $out[] = $t;
+                }
+            }
+        }
+        return $out;
+    }
+
+    private static function cleanTemplate(array $t, $kind)
+    {
+        $text = function ($key, $default = '') use ($t) {
+            return isset($t[$key]) && is_string($t[$key]) ? $t[$key] : $default;
+        };
+        $lists = function ($key, $n) use ($t) {
+            return array_values(array_filter(isset($t[$key]) && is_array($t[$key]) ? $t[$key] : array(), function ($v) use ($n) {
+                return is_array($v) && array_keys($v) === range(0, $n - 1) && count(array_filter($v, 'is_string')) === $n;
+            }));
+        };
+        $out = array('name' => trim($text('name')));
+        if ($out['name'] === '') {
+            return null;
+        }
+        if ($kind === 'views') {
+            $out['columns'] = array_values(array_filter(isset($t['columns']) && is_array($t['columns']) ? $t['columns'] : array(), 'is_string'));
+            $out['filters'] = isset($t['filters']) && is_array($t['filters']) ? self::cleanFilters($t['filters']) : null;
+            $out += array('sort' => $text('sort', 'id'), 'desc' => !empty($t['desc']));
+            return count($out['columns']) ? $out : null;
+        }
+        $out['fields'] = $lists('fields', 2);
+        $out['conditions'] = $lists('conditions', 3);
+        $out['match'] = $text('match') === 'any' ? 'any' : '';
+        $out['who'] = in_array($text('who'), array('list', 'all', 'group'), true) ? $text('who') : 'all';
+        $out['group'] = isset($t['group']) && is_scalar($t['group']) ? (int)$t['group'] : 0;
+        $out['format'] = in_array($text('format'), array('comma', 'semicolon', 'pdf', 'print'), true) ? $text('format') : 'comma';
+        $out += array('newsletter' => !empty($t['newsletter']), 'sort' => $text('sort', 'id'), 'desc' => !empty($t['desc']), 'file' => $text('file', $out['name']));
+        return count($out['fields']) ? $out : null;
+    }
+
+    // ------------------------------------------------------------------ columns of the list
+
+    /** keys of the columns chosen by the current manager, or the standard ones */
+    public function listColumns()
+    {
+        if ($this->listColumns !== null) {
+            return $this->listColumns;
+        }
+        $all = $this->setting('advancedusermanager_columns');
+        $me = (int)$this->modx->getLoginUserID('mgr');
+        $cols = isset($all[$me]) && is_array($all[$me]) ? array_values(array_filter($all[$me], array($this, 'isSort'))) : array();
+        return $this->listColumns = count($cols) ? $cols : $this->defaultColumns();
+    }
+
+    /** the choice of the current manager; none, or the standard ones: nothing to remember */
+    public function saveListColumns(array $keys)
+    {
+        $this->listColumns = null;
+        $known = array();
+        foreach ($this->fields() as $list) {
+            $known = array_merge($known, array_map('strval', array_keys($list)));
+        }
+        $cols = array_values(array_unique(array_intersect($keys, $known))); // in the order chosen
+        if (!in_array('username', $cols, true)) {
+            array_unshift($cols, 'username'); // the link to the user is always there
+        }
+        $all = $this->setting('advancedusermanager_columns');
+        $me = (int)$this->modx->getLoginUserID('mgr');
+        unset($all[$me]);
+        if (count($keys) && $cols !== $this->defaultColumns()) {
+            $all[$me] = $cols;
+        }
+        while (!$this->saveSetting('advancedusermanager_columns', $all)) {
+            unset($all[key($all)]); // hundreds of managers: the oldest choice goes
+        }
+    }
+
+    // ------------------------------------------------------------------ settings of the module
+
+    /** every row of a setting: databases upgraded from old versions can lack the unique key, and have more than one */
+    private function rawSettings($name)
+    {
+        $out = array();
+        foreach ($this->rows('SELECT setting_value FROM ' . $this->table('system_settings') . " WHERE setting_name = '" . $name . "'") as $r) {
+            $out[] = (string)reset($r);
+        }
+        return $out;
+    }
+
+    private function setting($name)
+    {
+        // more rows: all together, the last one wins. Taking one of them would lose the others at the next save.
+        $all = array();
+        unset($this->unreadable[$name]);
+        foreach ($this->rawSettings($name) as $raw) {
+            $list = json_decode((string)base64_decode($raw), true);
+            if (is_array($list)) {
+                $all = array_replace($all, $list);
+            } elseif ($raw !== '') {
+                $this->unreadable[$name] = true;
+            }
+        }
+        return $all;
+    }
+
+    /** @return bool false: too long */
+    private function saveSetting($name, array $list)
+    {
+        // base64: the settings end up in the PHP cache of the site and in the placeholders of the parser
+        $json = json_encode($list);
+        $raw = base64_encode((string)$json);
+        if ($json === false || strlen($raw) > 60000) {
+            return false;
+        }
+        // not REPLACE: without the unique key it would add a row. All the rows get the same value, that has them all.
+        $table = $this->table('system_settings');
+        $where = " WHERE setting_name = '" . $name . "'";
+        if ((int)$this->value('SELECT COUNT(*) FROM ' . $table . $where)) {
+            $this->query('UPDATE ' . $table . " SET setting_value = '" . $raw . "'" . $where);
+        } else {
+            $this->query('INSERT INTO ' . $table . " (setting_name, setting_value) VALUES ('" . $name . "', '" . $raw . "')");
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ roles (Evo 3.x)
@@ -1109,6 +1757,38 @@ class AdvancedUserManager
     private function escape($value)
     {
         return $this->modx->db->escape((string)$value);
+    }
+
+    /**
+     * SQL of a value as the person sees it: without the spaces, tabs, line breaks and invisible characters
+     * around it. Pasted data often has them, and they would sort before every letter.
+     *
+     * @param bool $entities also read the letters that WebLoginPE writes as entities (&Egrave;)
+     */
+    private function visible($col, $entities = false)
+    {
+        $sql = "CONVERT($col USING utf8mb4)";
+        if ($entities) {
+            static $letters = null;
+            if ($letters === null) {
+                $letters = array();
+                foreach (get_html_translation_table(HTML_ENTITIES, ENT_QUOTES, 'UTF-8') as $char => $entity) {
+                    if ($char === '"' || $char === "'" || $char >= "\xC3\x80" && $char <= "\xC5\xBF") {
+                        $letters[$entity] = bin2hex($char);
+                    }
+                }
+            }
+            foreach ($letters as $entity => $hex) {
+                $sql = "REPLACE($sql, '$entity', _utf8mb4 X'$hex')";
+            }
+        }
+        foreach (array("'&nbsp;'", "_utf8mb4 X'C2A0'", "_utf8mb4 X'09'", "_utf8mb4 X'0A'", "_utf8mb4 X'0D'") as $space) {
+            $sql = "REPLACE($sql, $space, ' ')";
+        }
+        foreach (array('00', 'E2808B', 'E2808E', 'E2808F', 'EFBBBF') as $hex) {
+            $sql = "REPLACE($sql, _utf8mb4 X'$hex', '')";
+        }
+        return "TRIM($sql)";
     }
 
     /** text for LIKE: % and _ are plain characters */

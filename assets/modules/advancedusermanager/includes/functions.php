@@ -87,7 +87,7 @@ function aum_backup_dir($dir, $base)
         return array('path' => $dir, 'error' => 'error_dir');
     }
     foreach (scandir($dir) as $f) {
-        if (!in_array($f, array('.', '..', '.htaccess', 'index.html'), true) && !aum_is_backup($f)) {
+        if (!in_array($f, array('.', '..', '.htaccess', 'index.html'), true) && !aum_is_backup($f) && !aum_is_copy($f)) {
             return array('path' => $dir, 'error' => 'error_dir_shared');
         }
     }
@@ -127,6 +127,18 @@ function aum_backup_name($type)
 function aum_is_backup($name)
 {
     return (bool)preg_match('/^webusers_[0-9_-]+_(all|deleted)_[0-9a-f]{16}\.sql$/D', (string)$name);
+}
+
+/** copy of the templates, made before every change */
+function aum_is_copy($name)
+{
+    return (bool)preg_match('/^templates_[0-9_-]+_[0-9a-f]{16}\.txt$/D', (string)$name);
+}
+
+/** names of the copies of the templates, newest first */
+function aum_copies($dir)
+{
+    return is_dir($dir) ? array_values(array_filter(scandir($dir, SCANDIR_SORT_DESCENDING), 'aum_is_copy')) : array();
 }
 
 /** Backups of the folder, newest first. */
@@ -235,6 +247,12 @@ function aum_convert($data, $to, $from)
     return $data;
 }
 
+/** data for a data- attribute of the page */
+function aum_attr($data)
+{
+    return aum_h(aum_from_utf8(json_encode(aum_to_utf8($data), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)));
+}
+
 function aum_to_utf8($data)
 {
     return aum_convert($data, 'UTF-8', strtoupper(aum_charset()));
@@ -261,13 +279,24 @@ function aum_export_filters(array $input, AdvancedUserManager $manager)
 }
 
 /** the users of a list, for the exports: list of array(object, ids) */
-function aum_parts(AdvancedUserManager $manager, array $filters, $sort, $desc, array $conditions = array())
+function aum_parts(AdvancedUserManager $manager, array $filters, $sort, $desc, array $conditions = array(), $any = false)
 {
     $parts = array();
     foreach ($manager->sources($filters) as $source) {
-        $parts[] = array($source, $source->ids($filters, $sort, $desc, 0, 0, $conditions));
+        $parts[] = array($source, $source->ids($filters, $sort, $desc, 0, 0, $conditions, $any));
     }
     return $parts;
+}
+
+/** the users of a page of the list, with the values of the chosen columns */
+function aum_list_users(AdvancedUserManager $source, array $columns, array $ids)
+{
+    $users = $source->users($ids);
+    $extra = $source->fieldValues($ids, $columns);
+    foreach ($users as $i => $u) {
+        $users[$i]['extra'] = isset($extra[$u['id']]) ? $extra[$u['id']] : array();
+    }
+    return $users;
 }
 
 function aum_count(AdvancedUserManager $manager, array $filters)
@@ -324,6 +353,8 @@ function aum_page($modx, array $lang, $body, array $messages, $version)
     <title>AdvancedUserManager</title>
     <link rel="stylesheet" type="text/css" href="media/style/' . $theme . '/style.css" />
     <link rel="stylesheet" type="text/css" href="' . aum_h($assets) . 'css/style.css?v=' . $cssV . '" />
+    <script src="' . aum_h($assets) . 'js/order.js?v=' . aum_h($version . '-' . @filemtime($dir . 'js/order.js')) . '" defer></script>
+    <script src="' . aum_h($assets) . 'js/conditions.js?v=' . aum_h($version . '-' . @filemtime($dir . 'js/conditions.js')) . '" defer></script>
     <script src="' . aum_h($assets) . 'js/advancedusermanager.js?v=' . $jsV . '" defer></script>
     <script src="' . aum_h($assets) . 'js/export.js?v=' . aum_h($version . '-' . @filemtime($dir . 'js/export.js')) . '" defer></script>
 </head>

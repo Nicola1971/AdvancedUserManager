@@ -1,4 +1,4 @@
-/* AdvancedUserManager 1.0.1 */
+/* AdvancedUserManager 1.1.0 */
 
 // theme mode changed in the manager while the module is open
 (function () {
@@ -43,6 +43,10 @@
     all('.aum-filters select').forEach(function (s) { s.addEventListener('change', refresh); });
     refresh();
 
+    if ($('aumFilters')) {
+        window.aumConditions(function () { /* the list waits for the button */ });
+    }
+
     // group, role and status update the list at once, with what is written in the other fields
     function remember(value) {
         try {
@@ -64,12 +68,31 @@
             }
         });
     });
-    // after the update, back to the same select and the same point of the page
-    if ($('aumFilters')) {
+    // a dialog about the list: a search written but not started yet is applied first, or it would be lost
+    var searched = '';
+    function written() {
+        return new URLSearchParams(new FormData($('aumFilters'))).toString();
+    }
+    function whenSearched(button, open) {
+        button.addEventListener('click', function () {
+            if (written() === searched) {
+                open();
+            } else if ($('aumFilters').reportValidity()) {
+                remember(button.id + ':' + Math.round(window.pageYOffset));
+                $('aumFilters').submit();
+            }
+        });
+    }
+    // after the update, back to the same select or dialog and the same point of the page
+    function comeBack() {
         var back = (remember() || '').split(':');
-        if (back[0] && $(back[0])) {
-            $(back[0]).focus({preventScroll: true});
+        var from = back[0] && $(back[0]);
+        if (from) {
+            from.focus({preventScroll: true});
             window.scrollTo(0, +back[1]);
+            if (from.tagName === 'BUTTON' && !document.querySelector('.aum-msg-alert')) {
+                from.click();
+            }
         }
     }
 
@@ -124,6 +147,95 @@
         });
     }
 
+    // columns of the list; also with an empty list
+    if ($('aumColumns')) {
+        var showColumns = function (open) {
+            $('aumColumnsModal').hidden = !open;
+            (open ? $('aumColumnsCancel') : $('aumColumns')).focus();
+        };
+        // the chosen ones, in the order of the list
+        var order = $('aumOrder');
+        var place = window.aumOrder(order, JSON.parse(order.getAttribute('data-words')), function () {});
+        var fieldChecks = all('#aumColumnsModal .aum-columns input');
+        var addColumn = function (c) {
+            var row = document.createElement('li');
+            var input = document.createElement('input');
+            row.setAttribute('data-key', c.value);
+            input.type = 'hidden';
+            input.name = 'show[]';
+            input.value = c.value;
+            row.appendChild(input);
+            row.appendChild(document.createElement('span')).textContent = c.parentNode.textContent.trim();
+            // the user name can only be moved
+            place(row, c.disabled ? null : function () {
+                c.checked = false;
+                order.removeChild(row);
+            });
+        };
+        JSON.parse(order.getAttribute('data-columns')).forEach(function (key) {
+            fieldChecks.filter(function (c) { return c.value === key; }).forEach(addColumn);
+        });
+        fieldChecks.forEach(function (c) {
+            c.addEventListener('change', function () {
+                if (c.checked) {
+                    addColumn(c);
+                    order.lastElementChild.scrollIntoView({block: 'nearest'});
+                } else {
+                    order.removeChild(all('li', order).filter(function (r) { return r.getAttribute('data-key') === c.value; })[0]);
+                }
+            });
+        });
+        whenSearched($('aumColumns'), function () { showColumns(true); });
+        $('aumColumnsCancel').addEventListener('click', function () { showColumns(false); });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && !$('aumColumnsModal').hidden) {
+                showColumns(false);
+            }
+        });
+    }
+
+    // templates of the list
+    if ($('aumSaveView')) {
+        var saveForm = $('aumSaveForm');
+        var viewName = $('aumViewName');
+        var showView = function (open) {
+            $('aumViewModal').hidden = !open;
+            (open ? viewName : $('aumSaveView')).focus();
+        };
+        var showSearch = function () {
+            saveForm.querySelector('[data-search]').classList.toggle('aum-left-out', !$('aumViewSearch').checked);
+        };
+        whenSearched($('aumSaveView'), function () { showView(true); });
+        $('aumViewCancel').addEventListener('click', function () { showView(false); });
+        document.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape' && !$('aumViewModal').hidden) {
+                showView(false);
+            }
+        });
+        $('aumViewSearch').addEventListener('change', showSearch);
+        showSearch();
+        saveForm.addEventListener('submit', function (e) {
+            var name = viewName.value.trim();
+            // the name of another template: ask before replacing it
+            if (name !== viewName.getAttribute('data-name') && JSON.parse(viewName.getAttribute('data-names')).indexOf(name) > -1
+                && !window.confirm(viewName.getAttribute('data-ask'))) {
+                e.preventDefault();
+            }
+        });
+        if ($('aumViewDelete')) {
+            $('aumViewDelete').addEventListener('click', function () {
+                if (window.confirm(this.getAttribute('data-ask'))) {
+                    saveForm.elements.aum_op.value = 'view_delete';
+                    saveForm.submit();
+                }
+            });
+        }
+    }
+    if ($('aumFilters')) {
+        searched = written();
+        comeBack();
+    }
+
     var list = $('aumList');
     if (!list || !$('aumCheckAll')) {
         return;
@@ -168,11 +280,11 @@
     }
     function defaults() {
         var key = $('aumFormat').value === 'pdf' ? 'data-pdf' : 'data-csv';
-        all('.aum-columns input').forEach(function (c) { c.checked = c.getAttribute(key) === '1'; });
+        all('#aumExportForm .aum-columns input').forEach(function (c) { c.checked = c.getAttribute(key) === '1'; });
         check();
     }
     function check() {
-        $('aumExportGo').disabled = !all('.aum-columns input').some(function (c) { return c.checked; });
+        $('aumExportGo').disabled = !all('#aumExportForm .aum-columns input').some(function (c) { return c.checked; });
     }
     var kind = '';
     $('aumFormat').addEventListener('change', function () {
@@ -185,7 +297,7 @@
     });
     kind = $('aumFormat').value === 'pdf' ? 'pdf' : 'csv';
     defaults();
-    all('.aum-columns input').forEach(function (c) { c.addEventListener('change', check); });
+    all('#aumExportForm .aum-columns input').forEach(function (c) { c.addEventListener('change', check); });
     $('aumExport').addEventListener('click', function () {
         var some = selected > 0 && !everyone;
         $('aumExportSelected').hidden = !some;

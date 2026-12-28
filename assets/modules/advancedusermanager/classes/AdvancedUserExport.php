@@ -17,6 +17,8 @@ class AdvancedUserExport
     private $lang;
     private $format;
     private $newsletter;
+    /** name of the file, without date and extension */
+    private $file;
     /** fields to read besides the ones of the list */
     private $extra = array();
     /** key => title */
@@ -42,12 +44,7 @@ class AdvancedUserExport
     /** existing fields of the form of the export tab: list of array(key, title) */
     public static function chosenFields(AdvancedUserManager $manager, array $lang, array $input)
     {
-        $names = array();
-        foreach ($manager->fields() as $origin => $list) {
-            foreach ($list as $key => $title) {
-                $names[$key] = $origin === 'standard' ? $lang[$title] : $title;
-            }
-        }
+        $names = self::titles($manager, $lang);
         $out = array();
         foreach (isset($input['fields']) && is_array($input['fields']) ? array_values($input['fields']) : array() as $i => $key) {
             if (is_string($key) && isset($names[$key]) && !isset($out[$key])) {
@@ -68,9 +65,38 @@ class AdvancedUserExport
             if (!is_string($key) || !is_string($op) || !is_string($text) || count($out) >= 20) {
                 throw new InvalidArgumentException('error_condition');
             }
-            $out[] = array($key, $op, $op === 'contains' || $op === 'equals' ? trim($text) : '');
+            $out[] = array($key, $op, $op === 'filled' || $op === 'empty' ? '' : trim($text));
         }
         return $out;
+    }
+
+    /** name of the file from the form, or the one of the template: safe on every system. '' if none */
+    public static function chosenFile(array $input)
+    {
+        foreach (array('file', 'tpl_name') as $key) {
+            $name = isset($input[$key]) && is_string($input[$key]) ? $input[$key] : '';
+            $name = preg_replace('/\.(csv|pdf)\s*$/i', '', $name);
+            $name = trim(preg_replace('/[\x00-\x1F\x7F\\\\\/:*?"<>|\s]+/', ' ', $name), ' .');
+            if ($name !== '') {
+                return trim(mb_substr($name, 0, 80, aum_charset()), ' .');
+            }
+        }
+        return '';
+    }
+
+    /** Content-Disposition of the file, with the date after its name */
+    private function sendName($extension)
+    {
+        $name = ($this->file !== '' ? $this->file : 'users') . '_' . date('Y-m-d') . '.' . $extension;
+        // the plain name is only for old browsers
+        $plain = preg_replace('/[^A-Za-z0-9 ._()-]+/', '_', $name);
+        header('Content-Disposition: attachment; filename="' . $plain . "\"; filename*=UTF-8''" . rawurlencode($this->utf8($name)));
+    }
+
+    /** field to sort by and direction, from the form of the export tab: array(key, desc) */
+    public static function chosenSort(AdvancedUserManager $manager, array $input)
+    {
+        return array(isset($input['sort']) && $manager->isSort($input['sort']) ? $input['sort'] : 'id', !empty($input['desc']));
     }
 
     /** the first rows, and the number of all of them */
@@ -99,6 +125,7 @@ class AdvancedUserExport
         $this->lang = $lang;
         $this->format = isset($input['format']) && in_array($input['format'], array('comma', 'semicolon', 'pdf'), true) ? $input['format'] : 'comma';
         $this->newsletter = !empty($input['newsletter']);
+        $this->file = self::chosenFile($input);
         if (isset($input['fields'])) {
             // export tab: the fields in the chosen order, with their own titles
             foreach (self::chosenFields($manager, $lang, $input) as $f) {
@@ -112,9 +139,10 @@ class AdvancedUserExport
                 $this->cols[$key] = $lang[$title];
             }
         }
+        $titles = self::titles($manager, $lang);
         foreach ($manager->extraColumns() as $key => $title) {
             if (in_array('x_' . $key, $chosen, true)) {
-                $this->cols['x_' . $key] = $title;
+                $this->cols['x_' . $key] = isset($titles['a_' . $key]) ? $titles['a_' . $key] : $title;
             }
         }
         if (!count($this->cols)) {
@@ -148,7 +176,7 @@ class AdvancedUserExport
     private function sendCsv(array $parts)
     {
         header('Content-Type: text/csv; charset=UTF-8');
-        header('Content-Disposition: attachment; filename="users_' . date('Y-m-d_His') . '.csv"');
+        $this->sendName('csv');
         $out = fopen('php://output', 'wb');
         $separator = $this->format === 'semicolon' ? ';' : ',';
         if ($this->format === 'semicolon') {
@@ -207,7 +235,7 @@ class AdvancedUserExport
         });
         $file = $pdf->finish();
         header('Content-Type: application/pdf');
-        header('Content-Disposition: attachment; filename="users_' . date('Y-m-d_His') . '.pdf"');
+        $this->sendName('pdf');
         header('Content-Length: ' . strlen($file));
         echo $file;
     }
@@ -247,6 +275,19 @@ class AdvancedUserExport
         if ($f['q'] !== '') {
             $out[] = $L['search'] . ': ' . $f['q'];
         }
+        $titles = self::titles($this->manager, $L);
+        $conds = array();
+        foreach (AdvancedUserManager::readConditions($f['conds']) as $c) {
+            if (!isset($titles[$c[0]]) || !isset($L['op_' . $c[1]])) {
+                throw new InvalidArgumentException('error_condition'); // a field deleted from the site
+            }
+            $words = $this->manager->fieldType($c[0]) === 'date' ? array('gt' => $L['reg_after'], 'lt' => $L['reg_before']) : array();
+            $conds[] = trim($titles[$c[0]] . ' ' . (isset($words[$c[1]]) ? $words[$c[1]] : $L['op_' . $c[1]]) . ' ' . $c[2]);
+        }
+        if (count($conds) > 1) {
+            $out[] = $L['match'] . ' ' . $L[$f['match'] === 'any' ? 'match_any' : 'match_all'] . ':';
+        }
+        $out = array_merge($out, $conds);
         return $out;
     }
 
@@ -269,8 +310,7 @@ class AdvancedUserExport
                     }
                     $row = array();
                     foreach ($this->cols as $key => $title) {
-                        // WebLoginPE saves accents and quotes as entities
-                        $row[] = html_entity_decode($this->cell($u, $key), ENT_QUOTES, aum_charset());
+                        $row[] = self::text($u, $key, $this->lang);
                     }
                     $write($row);
                     $n++;
@@ -280,13 +320,30 @@ class AdvancedUserExport
         return $n;
     }
 
-    private function cell(array $u, $key)
+    /** a field of a user as text; 'extra' has the values of fieldValues() */
+    public static function text(array $u, $key, array $lang)
+    {
+        // WebLoginPE saves accents and quotes as entities
+        return html_entity_decode(self::cell($u, $key, $lang), ENT_QUOTES, aum_charset());
+    }
+
+    /** key => title of every field */
+    public static function titles(AdvancedUserManager $manager, array $lang)
+    {
+        $names = array();
+        foreach ($manager->fieldGroups($lang) as $group) {
+            $names += $group[1];
+        }
+        return $names;
+    }
+
+    private static function cell(array $u, $key, array $lang)
     {
         switch ($key) {
             case 'groups':
                 return implode(', ', $u['groups']);
             case 'status':
-                return $this->lang[$u['blocked'] ? 'status_blocked' : 'active'];
+                return $lang[$u['blocked'] ? 'status_blocked' : 'active'];
             case 'created':
             case 'last':
                 return aum_date($u[$key]);
@@ -297,7 +354,7 @@ class AdvancedUserExport
                 return $value !== '' && is_numeric($value) && (int)$value !== 0 ? date('Y-m-d', (int)$value) : '';
             }
             if ($key === 'a_gender') {
-                return isset($this->lang['gender_' . $value]) ? $this->lang['gender_' . $value] : '';
+                return isset($lang['gender_' . $value]) ? $lang['gender_' . $value] : '';
             }
             return $value;
         }

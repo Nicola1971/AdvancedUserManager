@@ -33,14 +33,56 @@ $option = function ($value, $label, $current) {
     $pageUrl = function (array $set) use ($aumUrl, $aumSort, $aumDesc, $aumLimit) {
         return aum_h($aumUrl . '&' . http_build_query($set + array('sort' => $aumSort, 'desc' => (int)$aumDesc, 'limit' => $aumLimit)));
     };
-    $th = function ($key) use ($L, $aumSort, $aumDesc, $pageUrl) {
+    $sorting = '<input type="hidden" name="sort" value="' . aum_h($aumSort) . '" /><input type="hidden" name="desc" value="' . ($aumDesc ? '1' : '') . '" /><input type="hidden" name="limit" value="' . $aumLimit . '" />';
+    $aumFieldGroups = $aumManager->fieldGroups($aumLang);
+    $aumTitles = AdvancedUserExport::titles($aumManager, $aumLang);
+    // the same groups for the details, that have keys without a_ and e_
+    $aumDetails = array();
+    $detailKeys = $aumManager->extraColumns();
+    foreach ($aumFieldGroups as $group) {
+        $list = array();
+        foreach ($group[1] as $k => $title) {
+            $k = preg_replace('/^[ae]_/', '', $k);
+            if (isset($detailKeys[$k])) {
+                $list[$k] = $title;
+            }
+        }
+        if (count($list) || !count($aumDetails)) {
+            $aumDetails[] = array($group[0], $list);
+        }
+    }
+    $th = function ($key) use ($aumTitles, $aumSort, $aumDesc, $pageUrl) {
         $on = $aumSort === $key;
-        return '<th><a href="' . $pageUrl(array('sort' => $key, 'desc' => (int)($on && !$aumDesc))) . '">' . $L['col_' . $key]
+        return '<th><a href="' . $pageUrl(array('sort' => $key, 'desc' => (int)($on && !$aumDesc))) . '">' . aum_h($aumTitles[$key])
             . ' <i class="fa fa-sort' . ($on ? ($aumDesc ? '-desc' : '-asc') : ' aum-off') . '"></i></a></th>';
+    };
+    $cell = function (array $u, $key) use ($L, $aumLang, $aumCan) {
+        switch ($key) {
+            case 'username':
+                // the managers of 1.4 are listed only to who can open them
+                $name = $aumCan['edit'] || $u['manager'] ? '<a href="index.php?a=' . ($u['manager'] ? 12 : 88) . '&amp;id=' . $u['id'] . '" target="main">' . aum_h($u['username']) . '</a>' : aum_h($u['username']);
+                return '<td>' . $name . ($u['blocked'] ? ' <span class="aum-badge">' . $L['status_blocked'] . '</span>' : '') . '</td>';
+            case 'created':
+            case 'last':
+                return '<td class="text-nowrap">' . aum_date($u[$key], '<span class="aum-off">' . ($key === 'last' ? $L['login_never'] : '?') . '</span>') . '</td>';
+            case 'groups':
+                $chips = '';
+                foreach ($u['groups'] as $g) {
+                    $chips .= '<span class="aum-chip">' . aum_h($g) . '</span> ';
+                }
+                return '<td>' . $chips . '</td>';
+        }
+        $text = trim(AdvancedUserExport::text($u, $key, $aumLang));
+        if (!preg_match('/^(a|e|tv)_/', $key)) {
+            return '<td' . ($key === 'email' ? ' class="aum-email"' : ($key === 'fullname' ? '' : ' class="text-nowrap"')) . '>' . aum_h($text) . '</td>';
+        }
+        // a long text would stretch the row: the whole of it is in the details and in the title
+        $short = mb_strlen($text, aum_charset()) > 100 ? mb_substr($text, 0, 100, aum_charset()) . '...' : $text;
+        return '<td class="aum-extra"' . ($short !== $text ? ' title="' . aum_h($text) . '"' : '') . '>' . aum_h($short) . '</td>';
     };
     ?>
     <form method="post" action="<?= $url ?>" class="aum-card aum-filters" id="aumFilters" autocomplete="off">
-        <?= $hidden ?><input type="hidden" name="aum_op" value="filter" />
+        <?= $hidden ?><input type="hidden" name="aum_op" value="filter" /><?= $sorting ?>
         <div class="aum-field">
             <label for="aumReg"><?= $L['reg'] ?></label>
             <select name="f[reg]" id="aumReg" class="form-control">
@@ -93,6 +135,13 @@ $option = function ($value, $label, $current) {
                 <button type="submit" class="btn btn-secondary" form="aumReset"><?= $L['reset'] ?></button>
             </div>
         </div>
+        <?php try {
+            $condState = AdvancedUserManager::readConditions($aumFilters['conds']);
+        } catch (InvalidArgumentException $e) {
+            $condState = array();
+        }
+        $condMatch = $aumFilters['match'];
+        include $aumPath . 'includes/view_conditions.php'; ?>
     </form>
     <form method="post" action="<?= $url ?>" id="aumReset"><?= $hidden ?><input type="hidden" name="aum_op" value="filter" /></form>
 
@@ -131,6 +180,19 @@ $option = function ($value, $label, $current) {
                     } ?>
                 </select>
             </div>
+            <?php if (count($aumViews)) { ?>
+            <form method="post" action="<?= $url ?>" class="aum-field" id="aumViewForm">
+                <?= $hidden ?><input type="hidden" name="aum_op" value="view_open" /><input type="hidden" name="limit" value="<?= $aumLimit ?>" />
+                <label for="aumView"><?= $L['view'] ?></label>
+                <select name="view" id="aumView" class="form-control" autocomplete="off" data-auto>
+                    <?php if ($aumView === '') { ?><option value="" selected disabled><?= $L['view_choose'] ?></option><?php } ?>
+                    <?= $option('standard', $L['view_standard'], $aumView) ?>
+                    <?php foreach ($aumViews as $id => $v) {
+                        echo $option($id, aum_h($v['name']), $aumView);
+                    } ?>
+                </select>
+            </form>
+            <?php } ?>
         </div>
         <div class="aum-toolbar">
             <span><b><?= number_format($aumTotal, 0, '', ' ') ?></b> <?= $L[count($active) ? 'found' : 'found_all'] ?></span>
@@ -139,6 +201,8 @@ $option = function ($value, $label, $current) {
                 <span><?= $L['per_page'] ?></span>
             </span>
             <span class="aum-actions">
+                <button type="button" class="btn btn-secondary" id="aumColumns"><i class="fa fa-columns"></i> <?= $L['columns'] ?></button>
+                <?php if ($aumCan['save']) { ?><button type="button" class="btn btn-secondary" id="aumSaveView"><i class="fa fa-save"></i> <?= $L['view_btn'] ?></button><?php } ?>
                 <?php if ($aumTotal) { ?><button type="button" class="btn btn-secondary" id="aumExport"><i class="fa fa-download"></i> <?= $L['export'] ?></button><?php } ?>
                 <?php if ($aumCan['groups']) { ?><button type="button" class="btn btn-secondary aum-need" id="aumGroups" disabled><i class="fa fa-folder-open"></i> <?= $L['groups_btn'] ?> <span>(<span class="aum-count">0</span>)</span></button><?php } ?>
                 <?php if ($aumCan['delete']) { ?><button type="button" class="btn btn-danger aum-need" id="aumDelete" disabled><i class="fa fa-trash"></i> <?= $L['delete'] ?> <span>(<span class="aum-count">0</span>)</span></button><?php } ?>
@@ -170,31 +234,26 @@ $option = function ($value, $label, $current) {
         <table class="table data aum-table aum-pick">
             <thead><tr>
                 <th><input type="checkbox" id="aumCheckAll" title="<?= $L['select_page'] ?>" aria-label="<?= $L['select_page'] ?>" /></th>
-                <?php foreach (array('id', 'username', 'fullname', 'email', 'created', 'last', 'logins') as $k) {
+                <?php foreach ($aumColumns as $k) {
                     echo $th($k);
                 } ?>
-                <th><?= $L['group'] ?></th>
-                <?php if (count($aumRoles)) { ?><th><?= $L['role'] ?></th><?php } ?>
                 <th></th>
             </tr></thead>
             <tbody>
-            <?php $detailTitles = $aumManager->extraColumns();
-            foreach ($aumUsers as $u) { ?>
+            <?php foreach ($aumUsers as $u) { ?>
             <tr>
                 <td><?php if ($u['locked']) { ?><i class="fa fa-lock aum-off" title="<?= $L['managers_safe'] . (count($u['why']) ? ' (' . aum_h(implode(', ', array_slice($u['why'], 0, 6)) . (count($u['why']) > 6 ? '...' : '')) . ')' : '') ?>"></i><?php } else { ?><input type="checkbox" name="aumUser[]" class="aum-check-user" value="<?= $u['id'] ?>" aria-label="<?= aum_h($u['username']) ?>" /><?php } ?></td>
-                <td><?= $u['id'] ?></td>
-                <td><?php // the managers of 1.4 are listed only to who can open them ?><?php if ($aumCan['edit'] || $u['manager']) { ?><a href="index.php?a=<?= $u['manager'] ? 12 : 88 ?>&amp;id=<?= $u['id'] ?>" target="main"><?= aum_h($u['username']) ?></a><?php } else { echo aum_h($u['username']); } ?><?php if ($u['blocked']) { ?> <span class="aum-badge"><?= $L['status_blocked'] ?></span><?php } ?></td>
-                <td><?= aum_h($u['fullname']) ?></td>
-                <td><?= aum_h($u['email']) ?></td>
-                <td class="text-nowrap"><?= aum_date($u['created'], '<span class="aum-off">?</span>') ?></td>
-                <td class="text-nowrap"><?= aum_date($u['last'], '<span class="aum-off">' . $L['login_never'] . '</span>') ?></td>
-                <td><?= $u['logins'] ?></td>
-                <td><?php foreach ($u['groups'] as $g) { ?><span class="aum-chip"><?= aum_h($g) ?></span> <?php } ?></td>
-                <?php if (count($aumRoles)) { ?><td><?= aum_h($u['role']) ?></td><?php } ?>
+                <?php foreach ($aumColumns as $k) {
+                    echo $cell($u, $k);
+                } ?>
                 <td><?php if (count($u['details'])) { ?><button type="button" class="btn btn-sm aum-more" title="<?= $L['details'] ?>" aria-label="<?= $L['details'] ?>" aria-expanded="false"><i class="fa fa-angle-down"></i></button><?php } ?></td>
             </tr>
             <?php if (count($u['details'])) { ?>
-            <tr class="aum-details" hidden><td></td><td colspan="10"><?php foreach ($u['details'] as $k => $v) { ?><div><b><?= aum_h(isset($detailTitles[$k]) ? $detailTitles[$k] : $k) ?>:</b> <?= aum_h($v) ?></div><?php } ?></td></tr>
+            <tr class="aum-details" hidden><td></td><td colspan="<?= count($aumColumns) + 1 ?>"><div class="aum-dgroups"><?php foreach ($aumDetails as $group) {
+                if ($values = array_intersect_key($u['details'], $group[1])) { ?>
+                <div><span class="aum-dtitle"><?= aum_h($group[0]) ?></span><?php foreach (array_intersect_key($group[1], $values) as $k => $title) { ?><div><b><?= aum_h($title) ?>:</b> <?= aum_h($values[$k]) ?></div><?php } ?></div>
+            <?php }
+            } ?></div></td></tr>
             <?php } ?>
             <?php } ?>
             </tbody>
@@ -245,6 +304,72 @@ $option = function ($value, $label, $current) {
         </div>
     </div>
 
+    <div class="aum-modal" id="aumColumnsModal" hidden>
+        <form method="post" action="<?= $url ?>" class="aum-box" id="aumColumnsForm" role="dialog" aria-modal="true" aria-labelledby="aumColumnsTitle" autocomplete="off">
+            <h3 id="aumColumnsTitle"><?= $L['columns_title'] ?></h3>
+            <?= $hidden ?><input type="hidden" name="aum_op" value="columns" /><?= $sorting ?>
+            <div class="aum-pickcols">
+            <div>
+            <?php foreach ($aumFieldGroups as $group) { ?>
+            <div class="aum-field">
+                <span class="aum-label"><?= aum_h($group[0]) ?></span>
+                <div class="aum-columns">
+                <?php foreach ($group[1] as $k => $title) { ?>
+                    <label><input type="checkbox" name="pick[]" value="<?= aum_h($k) ?>"<?= in_array((string)$k, $aumColumns, true) ? ' checked' : '' ?><?= $k === 'username' ? ' disabled' : '' ?> /> <?= aum_h($title) ?></label>
+                <?php } ?>
+                </div>
+            </div>
+            <?php } ?>
+            </div>
+            <div>
+                <span class="aum-label"><?= $L['columns_order'] ?></span>
+                <ol id="aumOrder" class="aum-order" data-columns="<?= aum_attr($aumColumns) ?>" data-words="<?= aum_attr(array('up' => $aumLang['up'], 'down' => $aumLang['down'], 'remove' => $aumLang['remove'])) ?>"></ol>
+                <small><?= $L['order_help'] ?></small>
+            </div>
+            </div>
+            <small><?= $L['columns_help'] ?></small>
+            <div class="aum-modal-buttons">
+                <button type="submit" class="btn btn-secondary aum-left" name="standard" value="1"><?= $L['columns_standard'] ?></button>
+                <button type="button" class="btn btn-secondary" id="aumColumnsCancel"><?= $L['cancel'] ?></button>
+                <button type="submit" class="btn btn-primary" id="aumColumnsGo"><i class="fa fa-check"></i> <?= $L['confirm'] ?></button>
+            </div>
+        </form>
+    </div>
+
+    <?php if ($aumCan['save']) {
+        // says what goes in the template: the columns and the search of the page
+        $view = $aumLastView !== '' ? $aumViews[$aumLastView] : array('name' => '', 'filters' => array());
+        try {
+            $aumExport = new AdvancedUserExport($aumManager, $aumLang, array('cols' => array('username')));
+            $searched = $aumExport->describe($aumFilters);
+        } catch (InvalidArgumentException $e) {
+            $searched = array($aumLang[$e->getMessage()]);
+        } ?>
+    <div class="aum-modal" id="aumViewModal" hidden>
+        <form method="post" action="<?= $url ?>" class="aum-box" id="aumSaveForm" role="dialog" aria-modal="true" aria-labelledby="aumViewTitle" autocomplete="off">
+            <h3 id="aumViewTitle"><?= $L['view_save'] ?></h3>
+            <?= $hidden ?><input type="hidden" name="aum_op" value="view_save" /><?= $sorting ?>
+            <?php if ($aumLastView !== '') { ?><input type="hidden" name="view" value="<?= aum_h($aumLastView) ?>" /><?php } ?>
+            <div class="aum-field">
+                <label for="aumViewName"><?= $L['tpl_save_as'] ?></label>
+                <input type="text" name="view_name" id="aumViewName" maxlength="80" class="form-control" required value="<?= aum_h($view['name']) ?>" placeholder="<?= $L['tpl_example'] ?>" data-name="<?= aum_h($view['name']) ?>" data-names="<?= aum_attr(array_values(array_map(function ($v) { return $v['name']; }, $aumViews))) ?>" data-ask="<?= $L['tpl_replace'] ?>" />
+            </div>
+            <div class="aum-saved">
+                <b><?= $L['columns'] ?>:</b> <?= aum_h(implode(', ', array_intersect_key(array_replace(array_flip($aumColumns), $aumTitles), array_flip($aumColumns)))) ?><br />
+                <b><?= $L['sort_by'] ?>:</b> <?= aum_h($aumTitles[$aumSort]) . ' <i class="fa fa-sort-' . ($aumDesc ? 'desc' : 'asc') . '"></i>' ?>
+            </div>
+            <label><input type="checkbox" name="view_search" id="aumViewSearch" value="1"<?= count($active) || is_array($view['filters']) ? ' checked' : '' ?> /> <?= $L['view_search'] ?></label>
+            <div class="aum-saved" data-search><?= count($searched) ? implode('<br />', array_map('aum_h', $searched)) : $L['view_all'] ?></div>
+            <small><?= $L['view_help'] ?></small>
+            <div class="aum-modal-buttons">
+                <?php if ($aumLastView !== '') { ?><button type="button" class="btn btn-secondary aum-left" id="aumViewDelete" data-ask="<?= aum_h($view['name']) . ': ' . $L['tpl_confirm'] ?>"><i class="fa fa-trash"></i> <?= $L['tpl_delete'] ?></button><?php } ?>
+                <button type="button" class="btn btn-secondary" id="aumViewCancel"><?= $L['cancel'] ?></button>
+                <button type="submit" class="btn btn-success" id="aumViewSave"><i class="fa fa-save"></i> <?= $L['tpl_save'] ?></button>
+            </div>
+        </form>
+    </div>
+    <?php } ?>
+
     <div class="aum-modal" id="aumExportModal" hidden>
         <form method="post" action="<?= $url ?>" class="aum-box" id="aumExportForm" role="dialog" aria-modal="true" aria-labelledby="aumExportTitle">
             <h3 id="aumExportTitle"><?= $L['export'] ?></h3>
@@ -261,14 +386,27 @@ $option = function ($value, $label, $current) {
                 </select>
             </div>
             <div class="aum-field">
+                <label for="aumFile"><?= $L['file_name'] ?></label>
+                <input type="text" name="file" id="aumFile" maxlength="80" class="form-control" placeholder="users" autocomplete="off" />
+                <small><?= $L['file_help'] ?></small>
+            </div>
+            <div class="aum-field">
                 <span class="aum-label"><?= $L['columns'] ?></span>
                 <div class="aum-columns">
                 <?php foreach (array_keys(AdvancedUserExport::columns()) as $k) { ?>
                     <label><input type="checkbox" name="cols[]" value="<?= $k ?>" data-csv="<?= (int)in_array($k, AdvancedUserExport::defaults('comma'), true) ?>" data-pdf="<?= (int)in_array($k, AdvancedUserExport::defaults('pdf'), true) ?>" /> <?= $L[AdvancedUserExport::columns()[$k]] ?></label>
                 <?php }
-                foreach ($aumManager->extraColumns() as $k => $title) { ?>
+                foreach ($aumDetails as $n => $group) {
+                    // the rest of the profile goes on after the usual columns, the others under their own name
+                    if ($n) { ?>
+                </div>
+                <span class="aum-label"><?= aum_h($group[0]) ?></span>
+                <div class="aum-columns">
+                    <?php }
+                    foreach ($group[1] as $k => $title) { ?>
                     <label><input type="checkbox" name="cols[]" value="x_<?= aum_h($k) ?>" data-csv="0" data-pdf="0" /> <?= aum_h($title) ?></label>
-                <?php } ?>
+                    <?php }
+                } ?>
                 </div>
             </div>
             <div class="aum-field">
@@ -359,6 +497,40 @@ $option = function ($value, $label, $current) {
     </div>
     <?php } ?>
     </div>
+    <?php if ($aumCan['save']) { ?>
+    <div class="aum-card">
+        <h3><?= $L['lists'] ?></h3>
+        <p><?= $L['recover_help'] ?></p>
+        <div class="aum-lists">
+            <form method="post" action="<?= $url ?>">
+                <?= $hidden ?><input type="hidden" name="aum_op" value="tpl_download" />
+                <b><?= $L['lists_download'] ?></b>
+                <p><?= $L['lists_download_help'] ?></p>
+                <button type="submit" class="btn btn-secondary" id="aumListsDownload"<?= $aumHasTemplates ? '' : ' disabled' ?>><i class="fa fa-download"></i> <?= $L['lists_download'] ?></button>
+            </form>
+            <form method="post" action="<?= $url ?>" enctype="multipart/form-data" autocomplete="off">
+                <?= $hidden ?><input type="hidden" name="aum_op" value="recover" />
+                <label for="aumCopyFile"><b><?= $L['lists_upload'] ?></b></label>
+                <input type="file" name="file" id="aumCopyFile" class="form-control" accept=".txt,.php,.sql" required />
+                <small><?= $L['recover_file_help'] ?></small>
+                <button type="submit" class="btn btn-success" id="aumListsUpload"><i class="fa fa-upload"></i> <?= $L['lists_upload'] ?></button>
+            </form>
+            <?php if (count($aumCopyList)) { ?>
+            <form method="post" action="<?= $url ?>" autocomplete="off">
+                <?= $hidden ?><input type="hidden" name="aum_op" value="recover" />
+                <label for="aumCopy"><b><?= $L['recover'] ?></b></label>
+                <select name="copy" id="aumCopy" class="form-control">
+                    <?php foreach ($aumCopyList as $f => $title) {
+                        echo $option($f, aum_h($title), '');
+                    } ?>
+                </select>
+                <small><?= $L['recover_copy_help'] ?></small>
+                <button type="submit" class="btn btn-secondary" id="aumRecover"><i class="fa fa-undo"></i> <?= $L['recover_btn'] ?></button>
+            </form>
+            <?php } ?>
+        </div>
+    </div>
+    <?php } ?>
 <?php } ?>
 
 </div>
